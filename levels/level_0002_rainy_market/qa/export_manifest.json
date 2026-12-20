@@ -1,0 +1,13 @@
+{
+  "master": "source/scene_master.svg",
+  "exported_at": "2026-11-19T07:27:18.304Z",
+  "hashes": {
+    "source/scene_master.svg": "fa0b3d5bf23ec47fe86653eee4105970b3e71d9ece44153ebbf8facc00f35ffa",
+    "source/scene_base.png": "a1663af9bd77b223562d131deddd7efdd1d1e3b1c648ea695cdfabe4a8d1b6e7",
+    "export/player.png": "dd93a72db39aa329aa8afa5caf52334b7981b253955f9a051174c3c8e0736678",
+    "export/base_no_hidden.png": "6d2481e9948520ca79c7398821b55ba8245f6e519f1b5e94c6bdb59293e4eecf",
+    "export/answer_overlay.png": "66a8c47faed908e0427762f36292fd5d4c49e3122f97778c2351a9b96d4a8493",
+    "export/thumb.png": "43ce1d47e89faaa0bfc9e7a5b6f578772f389045fc99316ab5bcd78a77f530fb",
+    "data/level.json": "955e30684da23ecf3932b66be52737b2fe869bf9020a46244c00bb2a3fc34f07"
+  }
+}

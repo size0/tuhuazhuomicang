@@ -1,0 +1,10 @@
+{
+  "name": "picture-hide-and-seek",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "export": "node tools/export-level.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "serve": "node tools/serve.mjs"
+  }
+}

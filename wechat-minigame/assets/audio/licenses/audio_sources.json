@@ -1,0 +1,69 @@
+{
+  "origin": "Original synthesized sound cues and music arrangement for this project.",
+  "generator": "scripts/prepare-feedback-audio.mjs",
+  "thirdPartySamples": false,
+  "encoding": "MP3 44.1 kHz, cues mono 96 kbps, music stereo 96 kbps",
+  "mastering": "cue RMS levelled, 2 ms attack / 12 ms release fades, music loop crossfade 1.4 s",
+  "clips": [
+    {
+      "file": "sfx/click.mp3",
+      "seconds": 0.11,
+      "channels": 1,
+      "sha256": "324708907d5dc0fd2d2411de0b76c5638a721f6bf6bebf3c638cb79b9e49e44c"
+    },
+    {
+      "file": "sfx/page-open.mp3",
+      "seconds": 0.26,
+      "channels": 1,
+      "sha256": "88e14f68f166cdddec1bf9bced2309b0f7d246266e2b7496cf3ffb4287971110"
+    },
+    {
+      "file": "sfx/find-1.mp3",
+      "seconds": 0.24,
+      "channels": 1,
+      "sha256": "91630907c46c8c08329b891bc46ffb0ff1243a1f19bfabea1c62bd7b76a3b842"
+    },
+    {
+      "file": "sfx/find-2.mp3",
+      "seconds": 0.24,
+      "channels": 1,
+      "sha256": "7ef5ae21043fc3b615d295bb924065b83e9cabe5a759cc13bbe4757608c2f0b6"
+    },
+    {
+      "file": "sfx/find-3.mp3",
+      "seconds": 0.25,
+      "channels": 1,
+      "sha256": "8d56df72fa6bab68166d2e1ad53246c5acdb7492b0003ef52c5755c818ac54aa"
+    },
+    {
+      "file": "sfx/hint.mp3",
+      "seconds": 0.34,
+      "channels": 1,
+      "sha256": "30a599644774af8367c90eb48c6091d62bfce0c4a889572baa2d3c8035017040"
+    },
+    {
+      "file": "sfx/mistake.mp3",
+      "seconds": 0.12,
+      "channels": 1,
+      "sha256": "f997576107bff7184acf49e2f16c28afc7fab21c99692fb48900abb357e2f5c1"
+    },
+    {
+      "file": "sfx/friend.mp3",
+      "seconds": 0.19,
+      "channels": 1,
+      "sha256": "5a4ba7a03e05206e684093a5e685af5ea3e968ceef38c401b39725d86c86a391"
+    },
+    {
+      "file": "sfx/complete.mp3",
+      "seconds": 1.08,
+      "channels": 1,
+      "sha256": "0297183ede4f5fcd2e441dc76ee819457d414d48f395327a1b1a046a7da6b3d1"
+    },
+    {
+      "file": "bgm/storybook.mp3",
+      "seconds": 42.88,
+      "channels": 2,
+      "sha256": "95cf5c8950f1ef22ce9a1bf662e92e0992d1813aa25178e3ba609dbcd79208da"
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "deviceOrientation": "portrait",
+  "openDataContext": "open-data",
+  "showStatusBar": false,
+  "subPackages": [
+    {
+      "name": "album-thumbs",
+      "root": "album-thumbs/"
+    },
+    {
+      "name": "album-previews",
+      "root": "album-previews/"
+    },
+    {
+      "name": "classic-maps",
+      "root": "classic-maps/"
+    },
+    {
+      "name": "music",
+      "root": "music/"
+    },
+    {
+      "name": "reviewed-maps",
+      "root": "reviewed-maps/"
+    },
+    {
+      "name": "daily",
+      "root": "daily/"
+    },
+    {
+      "name": "decor",
+      "root": "decor/"
+    },
+    {
+      "name": "ranking-art",
+      "root": "ranking-art/"
+    }
+  ]
+}

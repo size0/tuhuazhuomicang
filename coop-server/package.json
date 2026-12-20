@@ -1,0 +1,11 @@
+{
+  "name": "picture-coop-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.0"
+  }
+}

@@ -1,0 +1,22 @@
+[Unit]
+Description=Picture Hide and Seek cooperation
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/picture-coop/current
+ExecStart=/usr/bin/node /opt/picture-coop/current/coop-server/server.mjs
+Environment=NODE_ENV=production
+Environment=PICTURE_COOP_HOST=127.0.0.1
+Environment=PICTURE_COOP_PORT=4194
+Environment=PICTURE_COOP_BROWSER_ORIGINS=https://xdw0.cn,https://servicewechat.com,http://127.0.0.1:4173
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

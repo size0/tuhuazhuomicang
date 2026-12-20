@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>运营后台 · 图画捉迷藏</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="top">
+    <div><p class="brand">图画捉迷藏</p><h1>运营后台</h1></div>
+    <div id="map-tools" class="actions">
+      <a class="button secondary" href="./api/public/maps" target="_blank" rel="noreferrer">发布清单</a>
+      <button id="open-import" class="primary" type="button">导入关卡包</button>
+    </div>
+  </header>
+  <main>
+    <nav class="admin-nav" aria-label="后台导航">
+      <button type="button" data-view="maps" aria-current="page">地图管理</button>
+      <button type="button" data-view="players" disabled>用户管理</button>
+      <button type="button" data-view="stats" disabled>地图数据</button>
+      <button type="button" data-view="ranking" disabled>排行榜</button>
+    </nav>
+    <p id="message" class="message" role="status" aria-live="polite" hidden></p>
+    <div id="map-workspace" class="workspace">
+      <aside class="library" aria-labelledby="library-title">
+        <div class="panel-head"><h2 id="library-title">关卡库</h2><span id="total" class="muted"></span></div>
+        <div class="filters">
+          <input type="search" id="search" aria-label="搜索地图" placeholder="搜索地图名称">
+          <select id="difficulty" aria-label="按难度筛选">
+            <option value="">全部难度</option><option>入门</option><option>简单</option>
+            <option>困难</option><option>专家</option>
+          </select>
+        </div>
+        <div id="map-list" class="map-list" aria-label="地图列表" aria-busy="true">
+          <p class="muted">正在加载关卡库…</p>
+        </div>
+      </aside>
+      <section id="empty" class="empty" aria-live="polite" hidden>
+        <h2>还没有选中地图</h2><p>从关卡库选择地图，或导入一个关卡包。</p>
+      </section>
+      <section id="editor" class="editor" hidden>
+        <div class="editor-head">
+          <div><h2 id="map-title"></h2><p id="map-info" class="muted"></p></div>
+          <div class="actions">
+            <button id="remove-map" class="danger" type="button">删除地图</button>
+            <button id="withdraw" type="button" hidden>撤下</button>
+            <button id="publish" type="button" class="primary">发布地图</button>
+          </div>
+        </div>
+        <div class="inspect">
+          <section class="picture-panel" aria-label="藏点预览">
+            <div class="preview-toolbar">
+              <label><input type="checkbox" id="show-all" checked> 显示全部藏点</label>
+              <div class="zoom"><button id="zoom-out" type="button" aria-label="缩小">−</button>
+                <button id="fit" type="button" aria-label="适应窗口">100%</button>
+                <button id="zoom-in" type="button" aria-label="放大">+</button></div>
+            </div>
+            <div id="viewport" class="viewport"><div id="stage" class="stage">
+              <img id="artwork" alt="当前地图的黑白玩家图" draggable="false" fetchpriority="high">
+              <svg id="marks" preserveAspectRatio="none" aria-hidden="true"></svg>
+            </div></div>
+          </section>
+          <aside class="targets" aria-labelledby="targets-title">
+            <div class="panel-head"><h3 id="targets-title">藏物清单</h3><span id="target-count" class="muted"></span></div>
+            <div class="target-tools"><button id="remove-target" type="button" disabled>删除所选藏品</button></div>
+            <ol id="target-list"></ol>
+          </aside>
+        </div>
+      </section>
+    </div>
+    <section id="analytics" class="analytics" aria-labelledby="analytics-title" hidden>
+      <div class="editor-head">
+        <div><h2 id="analytics-title"></h2><p id="analytics-description" class="muted"></p></div>
+        <div class="actions analytics-tools">
+          <input type="search" id="player-search" aria-label="搜索用户" placeholder="搜索玩家编号或备注" hidden>
+          <select id="analytics-source" aria-label="地图来源" hidden>
+            <option value="managed">关卡库地图</option>
+            <option value="built-in">小游戏内置地图</option>
+          </select>
+          <select id="analytics-map" aria-label="筛选地图" hidden></select>
+          <select id="analytics-mode" aria-label="筛选难度" hidden></select>
+          <button type="button" id="refresh-analytics">刷新</button>
+        </div>
+      </div>
+      <p id="analytics-status" class="analytics-summary" role="status"></p>
+      <div class="table-scroll" id="analytics-table" hidden>
+        <table><thead id="analytics-head"></thead><tbody id="analytics-body"></tbody></table>
+      </div>
+      <div id="player-pages" class="actions analytics-summary" hidden>
+        <button type="button" id="previous-players">上一页</button>
+        <span id="player-page-number"></span>
+        <button type="button" id="next-players">下一页</button>
+      </div>
+    </section>
+  </main>
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <h2 id="import-title">导入关卡包</h2>
+    <p>选择包含 <code>level.json</code>、<code>player.jpg</code>、<code>thumb.jpg</code> 和 <code>icons.png</code> 的地图文件夹。</p>
+    <p>导入后进入草稿，检查藏点后即可发布。</p>
+    <input id="folder" type="file" webkitdirectory multiple hidden>
+    <input id="files" type="file" accept=".json,.jpg,.png" multiple hidden>
+    <div class="actions">
+      <button id="close-import" type="button">取消</button>
+      <button id="pick-files" type="button">选四个文件</button>
+      <button id="pick-folder" type="button" class="primary">选文件夹</button>
+    </div>
+  </dialog>
+  <dialog id="player-dialog" aria-labelledby="player-dialog-title">
+    <h2 id="player-dialog-title">编辑用户</h2>
+    <p id="edit-player-id" class="muted"></p>
+    <label class="player-field">后台备注<input id="edit-player-alias" maxlength="40"></label>
+    <label class="player-field"><span><input type="checkbox" id="edit-player-hidden"> 从排行榜隐藏</span></label>
+    <p id="edit-player-error" role="status"></p>
+    <div class="actions">
+      <button type="button" id="cancel-player-edit">取消</button>
+      <button type="button" id="save-player" class="primary">保存</button>
+    </div>
+  </dialog>
+  <script type="module" src="./app.js"></script>
+  <script type="module" src="./analytics.js"></script>
+</body>
+</html>

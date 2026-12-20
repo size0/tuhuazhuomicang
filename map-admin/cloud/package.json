@@ -1,0 +1,10 @@
+{
+  "name": "picture-admin",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@cloudbase/node-sdk": "4.2.1",
+    "pngjs": "7.0.0",
+    "wx-server-sdk": "4.0.2"
+  }
+}
