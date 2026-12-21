@@ -1,7 +1,0 @@
-# 老街杂货铺 · 今日挑战
-
-用内置 ImageGen 生成共用黑白底图。`slots.json` 记录 90 个候选藏点。物品从现有关卡的图例选出 60 个，组装成运行时图集；随机布局逐个配对图像、命中区域和提示点。本版以北京时间与本地玩家标识决定藏点，保存在微信小游戏或浏览器的本地数据中。
-
-## 底图提示词
-
-Create an original FULL-BLEED 3:4 portrait pure black and white line-art scene, background ONLY for a 60-hidden-object newspaper activity puzzle for a Chinese WeChat game. Theme: 老街杂货铺，一个热闹复古杂货铺的正面剖面 — a richly detailed and charming nostalgic Chinese general store, its display spilling from tall shelves into the street. Medium-weight black ink contour work on clean white paper with no gray, no color. Center shopkeeper and a child browsing, upper wall has shelves and cloth awnings, center has rows of antique merchandise and wooden drawers, lower scene has open inventory crates, patterned rugs and street cobbles. Compose it edge to edge in clearly separated overlapping planes. Aim for around 80 small natural resting surfaces and positive spaces to add individually inked objects afterwards, like the faces of crates, shelf nooks, sewing baskets, dressing panels, hanging cloth, drawer knobs and counter surfaces; ensure many such pockets distributed throughout every part of the image. Plenty of delicately repeated environmental lines but minimize uniformly black masses, tiny hatching, and any area packed completely full with no spare space. Varied props and irregular handdrawn outlines throughout. No writing, text, numbers, brand, frame, UI, symbols on the border, marks, or instructions. Don't add any deliberate hidden targets or item list. Make it playable and rich at mobile scale.

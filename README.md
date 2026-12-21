@@ -1,59 +1,45 @@
-# 图画捉迷藏
+# 图画捉迷藏怀旧
 
-目前可在本机试玩三关。每关 8 件藏物，300 秒，3 次提示。
+微信原生 Canvas 找物小游戏。5 个场景共 56 件藏物，带新手练习、双指缩放、进度续玩、好友排行、文字线索、定位和广告奖励。详见[试玩说明](./试玩说明.md)。
 
-| 关卡 | 试玩 | 资源目录 |
-| --- | --- | --- |
-| 1. 林间野餐 | [打开第一关](http://127.0.0.1:4173/) | `levels/level_0001_woodland_picnic/` |
-| 2. 雨天跳蚤市场 | [打开第二关](http://127.0.0.1:4173/?level=level_0002) | `levels/level_0002_rainy_market/` |
-| 3. 深海沉船 | [打开第三关](http://127.0.0.1:4173/?level=level_0003) | `levels/level_0003_shipwreck/` |
+## 微信开发者工具
 
-## 开始试玩
+直接导入 [minigame](./minigame) 目录。关卡数据和图片都随包提供，无需运行后台就能玩。
 
-在此目录运行 `npm run serve`，然后打开 http://127.0.0.1:4173 。也可双击「启动试玩.cmd」。当前电脑已具备 Node.js；浏览器直接双击 HTML 会受到 JSON 读取限制，请使用本地服务。
+- 用自己的项目运行时，请替换 `project.config.json` 中的 AppID 和 `js/settings.js` 中的 `apiBase`。仅本地体验可将 `apiBase` 设为空字符串。
+- 在小程序管理后台配置对应 HTTPS 站点为 request 合法域名。启动和返回首页时拉取已发布的关卡配置，15 秒内不重复请求。进行中的关卡保留原配置，返回首页或下一次进入关卡时应用更新。断网时沿用有效缓存或包内数据。
+- 微信好友榜按通关数降序，同分按各关最佳用时之和升序。需在手机微信中验证隐私授权、开放数据域和真实成绩同步。
+- 横幅和激励视频默认关闭。激励视频只在玩家主动选择并完整观看后奖励本关 3 次定位。每关初始免费 1 次，文字提示始终免费。
 
-在页面顶部切换关卡。点击「开始寻找」，按页面清单找齐 8 件物品。支持放大、拖动、双指缩放、已找到标记、提示、计时、重新开始和导出试玩记录。切关后从头计时，答案图在桌面左栏或该关的资源目录。
+## 管理后台
 
-## 交付文件
+登录后可以查看最近七天的开始、通关、定位与视频奖励次数，编辑现有地图的关名、线索和点击范围，管理两个广告位。点击画面移动选框，拖动重新框选。新图片及关卡数量的变更需更新游戏包。匿名计数可能受断网和重玩影响，不能用于广告结算。
 
-各关目录使用相同的文件结构。
+保存草稿后可继续编辑或丢弃。点击「发布到小游戏」时同时更新关卡和广告配置，只影响已接入该接口的客户端。微信版本上传、审核和发布需单独操作。
 
-| 文件 | 用途 |
+### 本地启动
+
+使用自带 `node:sqlite` 的 Node.js 22.13+，无需安装第三方包。在项目根目录执行以下 PowerShell 命令。开发口令仅显示在本机终端，请勿将它用于生产环境。
+
+```powershell
+$env:ORIGIN = 'http://127.0.0.1:4216'
+$env:PORT = '4216'
+$env:DATA_DIR = (New-Item -ItemType Directory -Force -Path './tmp/dev').FullName
+$env:ADMIN_TOKEN_SHA256 = node -e "const c=require('node:crypto'),p=c.randomBytes(24).toString('hex'); console.error('Local password',p); console.log(c.createHash('sha256').update(p).digest('hex'))"
+node admin/server.cjs
+```
+
+打开 [本地后台](http://127.0.0.1:4216/huabao/)。本地数据库与线上相互独立。运行 `node build.cjs` 可从 [levels](./levels) 生成包内关卡，已有后台数据库需单独维护。
+
+### 自有服务器
+
+[部署示例](./admin/deploy) 包含 systemd 服务和 Nginx 反代片段。服务只监听回环地址，需代理整个 `/huabao/` 路径。保留 `admin/`、`minigame/assets/` 和 `minigame/js/` 的相对目录结构。配置文件放在站点目录外，仅由服务管理器读取。
+
+| 环境变量 | 用途 |
 | --- | --- |
-| `source/scene_master.svg` | 唯一母版：内嵌底图、局部重绘素材、8 个可切换目标层及 JSON 元数据 |
-| `source/scene_base.png` | AI 生成的原始黑白线稿底图留档，1086 × 1448 |
-| `source/generation_notes.md` | 生成方式、最终提示词、制作说明 |
-| `source/context_edit.png` | AI 借形编辑留档，母版引用选定的 8 个局部区域 |
-| `export/player.png` | 玩家图，1536 × 2048 |
-| `export/base_no_hidden.png` | 从母版关闭目标层导出的底图，1536 × 2048 |
-| `export/answer_overlay.png` | 黑白虚线轮廓及 1—8 编号答案，1536 × 2048 |
-| `export/thumb.png` | 缩略图，384 × 512 |
-| `export/icons/` | 从母版内参考轮廓层提取的 8 个清单图标，场景中允许旋转和借形变形 |
-| `data/level.json` | 关卡配置和全部多边形答案，坐标相对值 0—1 |
-| `data/targets.json` | 目标清单 |
-| `qa/export_manifest.json` | 导出文件 SHA-256 校验 |
-| `qa/review_result.json` | 自动检查结果与真人试玩状态 |
-| `qa/test_notes.md` | 试玩记录模板及验收边界 |
+| `ORIGIN` | HTTPS 站点源，含协议和域名，不含路径和末尾斜杠 |
+| `ADMIN_TOKEN_SHA256` | 至少 24 字节随机生成的初始登录口令的 SHA-256 小写十六进制摘要 |
+| `SETUP_SHA256`、`SETUP_EXPIRES_MS` | 可选。一次性设置链接的随机令牌摘要及到期 Unix 毫秒时间戳 |
+| `DATA_DIR`、`PORT` | 数据库目录与本机端口，由服务单元提供 |
 
-每关的答案编号与该关 JSON 的 `targets` 顺序一致。
-
-## 母版编辑和重新导出
-
-母版采用内嵌栅格底图和 8 个可独立控制的局部裁剪层。可用浏览器预览，用 SVG 编辑器调整图层与裁剪。放大导出的尺寸为 1536 × 2048，底图的原生尺寸为 1086 × 1448。
-
-以后只编辑 `scene_master.svg`。其中 `<metadata id="level-data">` 是数据来源；移动或改形目标时，须同步修改相应 `points`、`hint_point` 和 `art_bounds`。`points` 为实际目标命中轮廓，`art_bounds` 为包含环境衔接的局部绘制范围，两者用途不同。`icon_bounds` 对应母版内独立保留的清单轮廓参考。不要直接修改导出的 JSON，否则下一次导出会覆盖。母版内灰度滤镜确保输出没有彩色像素。
-
-运行 `npm run export` 导出第一关，运行 `npm run export -- level_0002` 或 `npm run export -- level_0003` 导出对应关卡。每次都从对应母版生成 PNG、图标、JSON 和校验清单。导出使用本机 Chrome 和 Playwright。迁移电脑时执行 `npm install --save-dev playwright`，并准备 Chrome。Inkscape 在本机未正确读取内嵌图片，导出使用 Chrome 渲染。
-
-`tools/create-first-level.mjs` 仅记录首次组装方法，检测到母版存在会拒绝覆盖。所有导出由 `tools/export-level.mjs` 完成。
-
-旧版备份在 `archive/`。当前关卡入口由 `game/levels.js` 管理。新关卡先查看场景里可以借用的轮廓，再对照近期关卡的物品清单，避免反复使用同一组物品。
-
-## 检查与验收
-
-- `npm test`：坐标转换、多边形边缘与凹形、重复命中、非法点击、母版数据一致性。
-- 保持本地服务运行，执行 `node tools/check-browser.mjs` 检查第一关，传入 `level_0002` 或 `level_0003` 检查对应关卡和切关。验证点击通关、缩放拖动、提示次数、超时、390px 布局和导出图的像素一致性。
-- 检查截图在 `output/playwright/desktop.png` 和 `output/playwright/mobile.png`。
-- `output/playwright/playtest-automated.json` 是自动点击产生的记录，不是真人难度测评。
-
-尚需至少 3 位真人首次试玩，记录难点及完成时间；真机双指手势也待实机检查。当前 `enabled=false`、`random_pool=false`，不作为已验收上线关卡。
+如启用首次设密，使用独立的 32 字节随机数编码为 64 位小写十六进制字符串，对该字符串取 SHA-256 摘要。将令牌放在仅交付给管理员的 `/huabao/#setup=<令牌>` 链接中。设密成功后，原始口令、设置链接和旧会话立即失效。管理员密码使用随机盐和 scrypt 存储。请备份 SQLite 数据库，避免提交凭据、设置链接、运行数据或微信私有配置。

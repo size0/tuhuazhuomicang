@@ -1,0 +1,217 @@
+'use strict'
+const http = require('node:http')
+const fs = require('node:fs')
+const path = require('node:path')
+const {DatabaseSync} = require('node:sqlite')
+const {createHash,randomBytes,timingSafeEqual,scrypt} = require('node:crypto')
+const derive = require('node:util').promisify(scrypt)
+const {normalize} = require('../minigame/js/catalog')
+const levels = require('../minigame/js/levels')
+
+const base = '/huabao/'
+const initial = normalize({levels,ads:{
+  banner:{enabled:false,id:'',format:'custom'},rewarded:{enabled:false,id:''}
+}})
+const events = ['start','clear','locate','reward']
+const pages = new Set(levels.map(l => l.page))
+const artwork = new Set(levels.flatMap(l => [l.page,...l.items.map(i => i.iconPage).filter(Boolean)]))
+const dateKey = (time=Date.now()) => new Date(time+8*3600000).toISOString().slice(0,10)
+const empty = () => ({start:0,clear:0,locate:0,reward:0})
+function reject(status,message) { throw Object.assign(new Error(message),{status}) }
+const digest = value => createHash('sha256').update(value).digest()
+const passwordKey = (password,salt) => derive(password,salt,32,{N:32768,r:8,p:3,maxmem:64*1024*1024})
+
+function database(file) {
+  const db = new DatabaseSync(file)
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 3000;
+    CREATE TABLE IF NOT EXISTS settings (
+      id INTEGER PRIMARY KEY CHECK (id=1), version INTEGER, revision INTEGER,
+      publishedAt TEXT, live TEXT, draft TEXT
+    );
+    CREATE TABLE IF NOT EXISTS daily (
+      day TEXT, page INTEGER, event TEXT, total INTEGER, PRIMARY KEY (day,page,event)
+    );
+    CREATE TABLE IF NOT EXISTS administrator (
+      id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL, derived BLOB NOT NULL
+    );`)
+  db.prepare('INSERT OR IGNORE INTO settings VALUES (1,1,1,?,?,NULL)').run(new Date().toISOString(),JSON.stringify(initial))
+  const get = db.prepare('SELECT * FROM settings WHERE id=1')
+  const hit = db.prepare('INSERT INTO daily VALUES (?,?,?,1) ON CONFLICT(day,page,event) DO UPDATE SET total=total+1')
+  const totals = db.prepare('SELECT page,event,sum(total) as n FROM daily GROUP BY page,event')
+  const recent = db.prepare('SELECT day,event,sum(total) as n FROM daily WHERE day>=? GROUP BY day,event')
+  const statement = {
+    draft:db.prepare('UPDATE settings SET version=version+1,draft=? WHERE version=? AND id=1'),
+    discard:db.prepare('UPDATE settings SET version=version+1,draft=NULL WHERE version=? AND id=1'),
+    publish:db.prepare('UPDATE settings SET version=version+1,revision=revision+1,publishedAt=?,live=draft,draft=NULL WHERE version=? AND id=1 AND draft IS NOT NULL')
+  }
+  function stats() {
+    const days = Array.from({length:7},(_,i)=>({date:dateKey(Date.now()-(6-i)*86400000),...empty()}))
+    const levels = Object.fromEntries([...pages].map(p=>[p,empty()]))
+    for (const row of totals.all()) levels[row.page][row.event] = row.n
+    for (const row of recent.all(days[0].date)) {
+      const day = days.find(d=>d.date===row.day)
+      if (day) day[row.event] = row.n
+    }
+    return {days,levels}
+  }
+  function state() {
+    const {version,revision,publishedAt,live,draft} = get.get()
+    return {version,revision,publishedAt,dirty:!!draft,config:JSON.parse(draft||live),stats:stats()}
+  }
+  function write(action,body) {
+    if (!Number.isSafeInteger(body.version)) reject(400,'缺少版本号')
+    const args = []
+    if (action === 'draft') {
+      let config
+      try { config = normalize(body.config) } catch (err) { reject(400,err.message) }
+      args.push(JSON.stringify(config))
+    }
+    if (action === 'publish') args.push(new Date().toISOString())
+    if (!statement[action].run(...args,body.version).changes) reject(409,'版本已更新或草稿不存在，请刷新后重试')
+    return state()
+  }
+  function published() {
+    const {live,revision} = get.get()
+    return {revision,config:JSON.parse(live)}
+  }
+  const current = db.prepare('SELECT salt,derived FROM administrator WHERE id=1')
+  const register = db.prepare('INSERT OR IGNORE INTO administrator VALUES (1,?,?)')
+  return {state,write,published,record:(page,event)=>hit.run(dateKey(),page,event),close:()=>db.close(),
+    credentials:()=>current.get(),register:(salt,key)=>register.run(salt,key).changes}
+}
+
+async function readJson(req,max) {
+  if (!/^application\/json\b/i.test(req.headers['content-type']||'')) reject(415,'需要 JSON')
+  const data = []
+  let n = 0
+  for await (const chunk of req) {
+    n += chunk.length
+    if (n>max) reject(413,'请求太大')
+    data.push(chunk)
+  }
+  let value
+  try { value = JSON.parse(Buffer.concat(data).toString('utf8')) } catch (_) { reject(400,'无效的 JSON') }
+  if (!value || Array.isArray(value) || typeof value !== 'object') reject(400,'请求格式不正确')
+  return value
+}
+function createServer({file,hash,origin,setupHash,setupExpires}) {
+  if (!/^[0-9a-f]{64}$/.test(hash||'') || !origin) throw Error('缺少后台登录凭据或站点配置')
+  const secure = origin.startsWith('https://')
+  if (!secure && !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw Error('仅本机开发可使用 HTTP')
+  const db = database(file)
+  const sessions = new Map(), limits = new Map()
+  const secret = Buffer.from(hash,'hex')
+  const invitation = /^[0-9a-f]{64}$/.test(setupHash||'') ? Buffer.from(setupHash,'hex') : null
+  const validUntil = Number(setupExpires)
+  let checking = 0
+  async function checkPassword(password,salt) {
+    if (checking>=2) reject(429,'请稍后重试')
+    checking++
+    try { return await passwordKey(password,salt) } finally { checking-- }
+  }
+  const cleanup = setInterval(()=>{
+    for (const [id,expires] of sessions) if (expires<Date.now()) sessions.delete(id)
+    for (const [key,bucket] of limits) if (bucket.until<Date.now()) limits.delete(key)
+  },60000)
+  cleanup.unref()
+  function limit(key,allowed,period) {
+    let bucket = limits.get(key)
+    if (!bucket || bucket.until<Date.now()) {
+      bucket = {n:0,until:Date.now()+period}
+      limits.set(key,bucket)
+    }
+    if (++bucket.n>allowed) reject(429,'请求过多，请稍后重试')
+  }
+  const app = http.createServer(async (req,res)=>{
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    res.setHeader('Cache-Control','no-store')
+    res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Referrer-Policy','no-referrer')
+    function send(data,status=200,type='application/json; charset=utf-8') {
+      res.writeHead(status,{'Content-Type':type})
+      res.end(Buffer.isBuffer(data) ? data : JSON.stringify(data))
+    }
+    const ip = secure ? req.headers['x-real-ip'] || 'local' : 'local'
+    const token = (req.headers.cookie || '').match(/(?:^|;\s*)huabao_session=([a-f0-9]{64})(?:;|$)/)?.[1]
+    const cookie = (value,age) => res.setHeader('Set-Cookie','huabao_session='+value+'; Path='+base+'; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
+    try {
+      const pathname = req.url.split('?')[0]
+      if (pathname === base.slice(0,-1)) { res.writeHead(308,{Location:base}); return res.end() }
+      if (!pathname.startsWith(base)) reject(404,'未找到')
+      const route = pathname.slice(base.length)
+      const method = req.method
+      const files = new Map([['',['index.html','text/html']],['admin.js',['admin.js','text/javascript']],['admin.css',['admin.css','text/css']]])
+      if (method==='GET' && files.has(route)) {
+        const [name,type] = files.get(route)
+        return send(fs.readFileSync(path.join(__dirname,'public',name)),200,type+'; charset=utf-8')
+      }
+      if (method==='GET' && route==='api/health') return send({ok:true})
+      if (method==='GET' && route==='api/config') return send(db.published())
+      if (method==='POST' && route==='api/event') {
+        limit('event:'+ip,180,60000)
+        const {page,event} = await readJson(req,256)
+        if (!pages.has(page) || !events.includes(event)) reject(400,'无效的关卡或事件')
+        db.record(page,event)
+        return send({ok:true})
+      }
+      if (method !== 'GET' && (req.headers['x-huabao']!=='admin' || req.headers.origin && req.headers.origin!==origin)) reject(403,'不允许的来源')
+      if (method==='POST' && (route==='api/login' || route==='api/setup')) {
+        limit('login:'+ip,10,300000)
+        const body = await readJson(req,1024)
+        const password = typeof body.password==='string' ? body.password : ''
+        const saved = db.credentials()
+        if (route==='api/setup') {
+          const expired = '设置链接已失效或已使用，请使用管理员密码登录'
+          if (saved || !invitation || !(validUntil>Date.now()) || typeof body.token!=='string' ||
+              !timingSafeEqual(invitation,digest(body.token))) reject(403,expired)
+          if (password.trim().length<12 || password.length>128) reject(400,'密码请使用 12 至 128 个字符')
+          const salt = randomBytes(16)
+          const key = await checkPassword(password,salt)
+          if (Date.now()>=validUntil || !db.register(salt,key)) reject(403,expired)
+          sessions.clear()
+        } else {
+          const matched = saved
+            ? timingSafeEqual(saved.derived,await checkPassword(password,saved.salt))
+            : timingSafeEqual(secret,digest(password))
+          if (!matched) reject(401,'登录密码错误')
+        }
+        const id = randomBytes(32).toString('hex')
+        sessions.delete(token)
+        sessions.set(id,Date.now()+8*3600000)
+        cookie(id,28800)
+        return send({ok:true})
+      }
+      if (!(sessions.get(token)>Date.now())) reject(401,'请先登录')
+      if (method==='POST' && route==='api/logout') {
+        sessions.delete(token)
+        cookie('',0)
+        return send({ok:true})
+      }
+      if (method==='GET' && route==='api/state') return send(db.state())
+      const asset = /^api\/assets\/p([0-9]{1,3})\.jpg$/.exec(route)
+      if (method==='GET' && asset && artwork.has(Number(asset[1]))) {
+        return send(fs.readFileSync(path.join(__dirname,'../minigame/assets','p'+Number(asset[1])+'.jpg')),200,'image/jpeg')
+      }
+      if (['PUT api/draft','POST api/publish','POST api/discard'].includes(method+' '+route)) {
+        const body = await readJson(req,65536)
+        if (!(sessions.get(token)>Date.now())) reject(401,'请先登录')
+        return send(db.write(route.slice(4),body))
+      }
+      reject(404,'未找到')
+    } catch (err) {
+      if (!err.status) console.error('backend request failed',err.code || err.name)
+      if (!res.headersSent) send({error:err.status ? err.message : '服务暂时不可用'},err.status || 500)
+    }
+  })
+  app.on('close',()=>{clearInterval(cleanup); db.close()})
+  return app
+}
+module.exports = {createServer}
+if (require.main === module) {
+  const {DATA_DIR,ADMIN_TOKEN_SHA256,ORIGIN,PORT,SETUP_SHA256,SETUP_EXPIRES_MS} = process.env
+  const app = createServer({file:path.join(DATA_DIR,'huabao.db'),hash:ADMIN_TOKEN_SHA256,origin:ORIGIN,
+    setupHash:SETUP_SHA256,setupExpires:SETUP_EXPIRES_MS})
+  app.listen(Number(PORT || 4216),'127.0.0.1')
+}

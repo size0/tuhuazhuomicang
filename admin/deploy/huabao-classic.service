@@ -1,0 +1,28 @@
+[Unit]
+Description=Huabao Classic console
+After=network.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/huabao-classic/current
+EnvironmentFile=/etc/huabao-classic/service.env
+Environment=DATA_DIR=/var/lib/huabao-classic
+Environment=PORT=4216
+StateDirectory=huabao-classic
+StateDirectoryMode=0700
+ExecStart=/usr/bin/node admin/server.cjs
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

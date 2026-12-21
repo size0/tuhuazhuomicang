@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>图画捉迷藏怀旧 · 管理后台</title>
+  <link rel="stylesheet" href="./admin.css">
+  <script defer src="./admin.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" width="0" height="0" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="cat" viewBox="-2 -1 59 49">
+      <g stroke="#282b22" stroke-linejoin="round" stroke-linecap="round" stroke-width="2" fill="#fffefa">
+        <path d="M6 21Q2 1 9 5L20 12Q28 10 33 12Q49 -6 45 21C55 37 41 43 25 43S-2 36 6 21Z"/>
+        <path d="M9 17L8 9L15 14M36 14L42 9L42 17" fill="#ffa586" stroke="none"/>
+        <path d="M12 12C13 0 34 -2 37 12ZM23 3V1H27L28 3M11 12Q22 9 38 11Q46 11 43 15Q24 18 10 15Q8 14 11 12Z" fill="#ffcf4b"/>
+        <circle cx="16" cy="25" r="1.7" fill="#282b22"/>
+        <path d="M21 29Q23 28 26 29L24 31ZM19 32Q21 35 23.5 31Q25 35 28 32M1 27L8 29M1 34L8 32" stroke-width="1.6" fill="none"/>
+        <path d="M10 31H13" stroke="#fc9780" stroke-width="3.8"/>
+        <path d="M43 32L51 40" stroke-width="7"/>
+        <path d="M43 32L51 40" stroke="#ed5534" stroke-width="3"/>
+        <circle cx="36" cy="25" r="10" fill="#cff1e6" stroke-width="3"/>
+        <circle cx="35" cy="24" r="3.9" fill="#282b22" stroke="none"/>
+        <circle cx="36.5" cy="23" r="1.4" stroke="none"/>
+        <path d="M29 21Q30 18 34 18" stroke="#fff" fill="none"/>
+        <path d="M40 42C36 38 40 34 43 35C45 32 49 35 48 37C52 41 45 45 40 42Z"/>
+      </g>
+    </symbol>
+    <symbol id="stats" viewBox="0 0 24 24"><path d="M3 21h18M5 17V9h3v8M11 17V3h3v14M17 17v-5h3v5"/></symbol>
+    <symbol id="map" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="8" cy="9" r="1.5"/><path d="M3 17l5-4 4 3 5-6 5 6"/></symbol>
+    <symbol id="ad" viewBox="0 0 24 24"><path d="M9 7L20 3v15L9 14H4Q2 14 2 11v-1Q2 7 4 7ZM9 7v7m-4 0 2 7h4l-2-7"/></symbol>
+    <symbol id="icon-logout" viewBox="0 0 24 24"><path d="M11 4H4v16h7M10 12h12l-5-5m5 5-5 5"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M21 10a9 9 0 1 0-1 7M21 4v6h-6"/></symbol>
+    <symbol id="pencil" viewBox="0 0 24 24"><path d="M3 21l5-1L21 7l-4-4L4 16zM14 6l4 4M4 16l4 4"/></symbol>
+    <symbol id="start" viewBox="0 0 24 24"><path d="M6 3l14 9-14 9z"/></symbol>
+    <symbol id="clear" viewBox="0 0 24 24"><path d="M6 3h12c0 15-12 15-12 0zM6 6H2q0 5 6 5M18 6h4q0 5-6 5m-4 3v6m-5 1h10"/></symbol>
+    <symbol id="locate" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6M7 10h6m-3-3v6"/></symbol>
+    <symbol id="reward" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M10 9l5 3-5 3z"/></symbol>
+  </svg>
+
+  <main id="login" class="access">
+    <form id="login-form" class="paper">
+      <svg class="mascot" aria-hidden="true"><use href="#cat"/></svg>
+      <h1>图画捉迷藏怀旧</h1>
+      <p id="access-title">小游戏管理后台</p>
+      <label id="password-label" for="password">管理员密码</label>
+      <input id="password" type="password" required autocomplete="current-password" placeholder="输入管理员密码" maxlength="256">
+      <div id="confirmation" hidden>
+        <label for="confirm-password">确认新密码</label>
+        <input id="confirm-password" type="password" autocomplete="new-password" placeholder="再输入一次新密码" minlength="12" maxlength="128" required disabled>
+      </div>
+      <p id="login-error" class="notice" role="alert"></p>
+      <button class="accent" id="enter" disabled>登录后台</button>
+    </form>
+  </main>
+
+  <div id="workspace" hidden>
+    <header>
+      <div class="wrap mast">
+        <div class="brand"><svg class="mascot" aria-hidden="true"><use href="#cat"/></svg><strong>图画捉迷藏怀旧</strong></div>
+        <nav aria-label="管理功能">
+          <button data-view="overview"><svg class="ic"><use href="#stats"/></svg>运营概览</button>
+          <button data-view="editor"><svg class="ic"><use href="#map"/></svg>关卡管理</button>
+          <button data-view="ads"><svg class="ic"><use href="#ad"/></svg>广告设置</button>
+        </nav>
+        <button id="logout" class="quiet"><svg class="ic"><use href="#icon-logout"/></svg>退出</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="toolbar">
+        <div><h1 id="heading"></h1><span class="tag" id="status"></span><p id="revision"></p></div>
+        <div class="actions">
+          <button id="refresh" class="plain"><svg class="ic"><use href="#icon-refresh"/></svg>刷新数据</button>
+          <button id="discard" class="quiet">丢弃草稿</button>
+          <button id="save" class="plain">保存草稿</button>
+          <button id="publish" class="accent">发布到小游戏</button>
+        </div>
+      </div>
+      <div id="message" role="status" hidden></div>
+
+      <section id="overview" hidden>
+        <div class="paper trend">
+          <div class="row"><h2>近 7 日趋势</h2><span id="date-range"></span></div>
+          <div id="metrics" aria-label="选择指标"></div>
+          <div id="chart"></div>
+        </div>
+        <div class="paper levels">
+          <div class="row"><h2>各关表现</h2><span>累计次数</span></div>
+          <div class="scroll">
+            <table>
+              <thead><tr><th>关卡</th><th>藏物</th><th>开始</th><th>通关</th><th>定位</th><th>视频奖励</th><th>操作</th></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+          <p class="footnote">按客户端上报次数统计，仅供运营参考。</p>
+        </div>
+      </section>
+
+      <section id="editor" hidden>
+        <div class="panels">
+          <article class="paper stage">
+            <div class="row"><h2>原画校准</h2><select id="stage" aria-label="选择编辑的关卡"></select></div>
+            <canvas id="picture" aria-label="关卡原画与当前藏物命中区域"></canvas>
+            <p>点击原画移动命中框，按住拖动可重画。红圈标示所选藏物。</p>
+          </article>
+          <article class="paper detail">
+            <label for="title">关卡名称</label>
+            <input id="title" maxlength="8" required>
+            <h3>选择藏物</h3>
+            <div id="items"></div>
+            <div class="row"><label for="tip" id="tip-label"></label><span id="tip-length"></span></div>
+            <textarea id="tip" rows="2" maxlength="36" required></textarea>
+            <div class="row"><h3>命中框 <small>原图像素</small></h3><button id="undo" class="quiet">还原此框</button></div>
+            <div class="coords">
+              <label>左 X<input type="number" min="0" id="x" required></label>
+              <label>上 Y<input type="number" min="0" id="y" required></label>
+              <label>宽度<input type="number" min="1" id="width" required></label>
+              <label>高度<input type="number" min="1" id="height" required></label>
+            </div>
+            <p id="hit-error" class="notice" role="alert"></p>
+          </article>
+        </div>
+      </section>
+
+      <section id="ads" hidden>
+        <div class="panels">
+          <article class="paper slot">
+            <div class="row"><h2>底部横幅</h2><label class="toggle"><input type="checkbox" id="banner-enabled" role="switch" aria-label="启用底部横幅"><span></span></label></div>
+            <div class="sample banner-preview" aria-hidden="true">
+              <div class="mini-tray"><svg class="ic"><use href="#locate"/></svg>找一找 <b>提示</b></div>
+              <div class="ad-box">横幅广告示意</div>
+            </div>
+            <p>展示在图例下方。原生模板请选择贴底、横向且高度固定的样式。空间不足时自动隐藏。</p>
+            <label for="banner-format">广告格式</label>
+            <select id="banner-format"><option value="custom">原生模板横幅（推荐）</option><option value="banner">旧版 Banner</option></select>
+            <label for="banner-id">横幅广告位 ID</label>
+            <input id="banner-id" maxlength="71" spellcheck="false" placeholder="adunit-…" autocomplete="off">
+          </article>
+          <article class="paper slot">
+            <div class="row"><h2>激励视频</h2><label class="toggle"><input type="checkbox" id="rewarded-enabled" role="switch" aria-label="启用激励视频"><span></span></label></div>
+            <div class="sample video-preview" aria-hidden="true">
+              <div><svg class="ic"><use href="#start"/></svg><b>+3</b></div>
+              <strong>看视频领取</strong>
+            </div>
+            <p>每关免费定位 1 次。用完后玩家可自愿观看完整视频，再获本关 3 次定位。文字提示始终免费。</p>
+            <label for="rewarded-id">激励视频广告位 ID</label>
+            <input id="rewarded-id" maxlength="71" spellcheck="false" placeholder="adunit-…" autocomplete="off">
+          </article>
+        </div>
+        <p class="helper">请填写本小游戏在微信后台创建的广告位 ID。保存草稿后，点击「发布到小游戏」使配置生效。</p>
+      </section>
+    </main>
+  </div>
+  <dialog id="confirm" class="paper">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2><p id="confirm-body"></p>
+      <div class="actions"><button class="plain" value="cancel" autofocus>取消</button><button class="accent" id="confirm-action" value="yes"></button></div>
+    </form>
+  </dialog>
+</body>
+</html>
