@@ -1,5 +1,8 @@
 {
   "deviceOrientation": "portrait",
   "showStatusBar": false,
-  "openDataContext": "openData"
+  "openDataContext": "openData",
+  "subpackages": [
+    { "name": "music", "root": "music/" }
+  ]
 }

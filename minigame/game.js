@@ -1,6 +1,7 @@
 let levels = require('./js/levels')
 const geom = require('./js/geometry')
 const paint = require('./js/paint')
+const sound = require('./js/sound')(wx)
 const ranking = require('./js/ranking')
 const friends = ranking.create(wx,render)
 const createReward = require('./js/reward')
@@ -104,6 +105,7 @@ function open(index,reset=false) {
   applyPending()
   const id = ++loadId
   state.screen = 'play'
+  sound.scene('search')
   restore(index,reset)
   const level = state.level
   images = {}
@@ -169,6 +171,7 @@ function home() {
   input = null
   if (complete() && nextIndex() >= 0) restore(nextIndex())
   Object.assign(state,{screen:'home',modal:'',fx:null,clue:null,ready:false})
+  sound.scene('home')
   applyPending()
   remote.refresh()
   loadPreview()
@@ -191,14 +194,17 @@ function showRank(settings) {
 async function watch() {
   if (state.adBusy || state.modal !== 'reward' || state.credits !== 0) return
   state.adBusy = true
+  sound.suspend(true)
   state.adMessage = '正在加载视频…'
   clock()
   render()
   const result = await ads.play()
   input = null
   state.adBusy = false
+  sound.suspend(hidden)
   if (result === 'earned') {
     state.credits += 3
+    sound.effect('reward')
     remote.record('reward',state.level.page)
     state.modal = 'hint'
     state.adMessage = ''
@@ -208,9 +214,15 @@ async function watch() {
   save()
   render()
 }
+const actionSounds = {
+  home:'back', rank:'rank', access:'tap', more:'page', prev:'page',
+  start:'start', guide:'page', retry:'tap', skip:'back', finish:'page',
+  restart:'page', next:'page', close:'back', back:'back', item:'card'
+}
 function doAction(id) {
   const [action,arg] = id.split(':')
   const index = Number(arg)
+  if (actionSounds[action]) sound.effect(actionSounds[action])
   if (action === 'home') return home()
   if (action === 'rank' || action === 'access') return showRank(action === 'access' && state.rank.status === 'denied')
   if (action === 'more' || action === 'prev') return friends.flip(action === 'more' ? 'next':'prev')
@@ -222,7 +234,10 @@ function doAction(id) {
     state.step = 0
   }
   if (action === 'retry') loadCover()
-  if ((action === 'sample' || action === 'target') && state.cover) state.step++
+  if ((action === 'sample' || action === 'target') && state.cover) {
+    sound.effect(action === 'sample' ? 'card' : 'found_1')
+    state.step++
+  }
   if (action === 'finish' || action === 'skip') {
     if (state.fromStart || action === 'finish') state.trained = true
     save()
@@ -238,6 +253,7 @@ function doAction(id) {
   if (action === 'back' && state.modal === 'reward') { state.modal='hint'; return render() }
   if (action === 'close' || action === 'back') state.modal = ''
   if (action === 'zoom') {
+    sound.effect(state.view.z > 1.01 ? 'zoom_out' : 'zoom_in')
     state.view = state.view.z > 1.01 ? geom.view() : geom.view(2,-.5,-.5)
     state.clue = null
     save()
@@ -251,6 +267,7 @@ function doAction(id) {
     } else state.modal = 'item'
   }
   if (action === 'hint') {
+    sound.effect(complete() ? 'tap' : 'hint')
     if (complete()) state.modal = 'win'
     else {
       const missing = state.level.items.map((_,i) => i).filter(i => !state.found.includes(i))
@@ -259,13 +276,18 @@ function doAction(id) {
     }
   }
   if (action === 'locate') {
-    if (state.modal === 'item') state.modal = 'hint'
+    if (state.modal === 'item') {
+      sound.effect('hint')
+      state.modal = 'hint'
+    }
     else if (!state.credits) {
+      sound.effect('tap')
       state.adMessage = ''
       state.modal = 'reward'
     }
     else {
       state.credits--
+      sound.effect('locate')
       remote.record('locate',state.level.page)
       state.modal = ''
       state.view = geom.focus(state.level.scene, state.level.items[state.item], 1.85)
@@ -290,6 +312,7 @@ function tap(p) {
   if (state.screen !== 'play' || !state.ready || !geom.contains(l.board,p)) return
   const i = geom.hitTest(state,l.board,p)
   if (i < 0) {
+    sound.effect('miss')
     state.fx = { miss:p, end:Date.now()+320 }
   } else if (!state.found.includes(i)) {
     state.found.push(i)
@@ -309,6 +332,8 @@ function tap(p) {
       state.fx = state.clue = null
     }
     save()
+    if (complete()) sound.effect(nextIndex() < 0 ? 'all_clear' : 'clear')
+    else sound.effect('found_' + ((state.found.length - 1) % 3 + 1))
     if (wx.vibrateShort) wx.vibrateShort({ type:'light', fail(){} })
   }
   render()
@@ -330,6 +355,7 @@ function start(touches, continued) {
 }
 wx.onTouchStart(e => {
   if (state.adBusy) { input = null; return }
+  sound.gesture()
   if (e.touches.length) start(e.touches,!!input)
 })
 wx.onTouchMove(e => {
@@ -351,8 +377,8 @@ wx.onTouchEnd(e => {
   else if (press.pan) save()
 })
 wx.onTouchCancel(() => { input = null })
-wx.onHide(() => { input = null; hidden = true; updateBanner(); save() })
-wx.onShow(() => { hidden = false; clock(); render(); if (remote) remote.refresh() })
+wx.onHide(() => { input = null; hidden = true; sound.suspend(true); updateBanner(); save() })
+wx.onShow(() => { hidden = false; sound.suspend(state.adBusy); clock(); render(); if (remote) remote.refresh() })
 if (wx.onWindowResize) wx.onWindowResize(() => { resize(); render() })
 
 let previous
@@ -373,5 +399,6 @@ remote = require('./js/remote')(wx,config => {
 loadCover()
 loadPreview()
 render()
+sound.scene('home')
 remote.refresh()
 module.exports = { state, layout }

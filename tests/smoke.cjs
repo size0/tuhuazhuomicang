@@ -54,6 +54,7 @@ function boot(width, height, top, bottom, options = {}) {
   }
   if (options.requests) wx.request = request => options.requests.push(request)
   if (options.createCustomAd) wx.createCustomAd = options.createCustomAd
+  if (options.audio) Object.assign(wx, options.audio.api)
   const game = require('../minigame/game.js')
   assert.equal(game.state.screen, 'home')
   const touch = ([clientX, clientY], identifier = 0) => ({ clientX, clientY, identifier })
@@ -80,8 +81,75 @@ function noLevelPicker(layout) {
   assert.ok(!layout().controls.some(({ id }) => id === 'menu' || id.startsWith('select:')))
 }
 
+function mockAudio() {
+  const played = [], files = new Set(), live = new Set(), events = {}
+  const api = {
+    loadSubpackage(opts) { events.load = opts },
+    onHide(fn) { events.hide = fn }, onShow(fn) { events.show = fn },
+    onAudioInterruptionBegin(fn) { events.interrupt = fn },
+    onAudioInterruptionEnd(fn) { events.restore = fn },
+    createInnerAudioContext() {
+      const track = {
+        paused:true,
+        play() {
+          files.add(this.src)
+          played.push(path.basename(this.src,'.mp3'))
+          this.paused = false
+          live.add(this)
+        },
+        pause() { this.paused = true; live.delete(this) },
+        stop() { this.pause() }, destroy() { this.pause() },
+        onEnded(fn) { this.end = fn }, onError(fn) { this.fail = fn }
+      }
+      return track
+    }
+  }
+  return { api, events, played, live, files }
+}
+
+function audioLifecycle() {
+  const audio = mockAudio()
+  const { events, played, live } = audio
+  const game = boot(390,844,47,34,{audio})
+  const pack = require('../minigame/game.json').subpackages.find(p => p.name === events.load.name)
+  for (const file of ['game.js','home.mp3','search.mp3']) assert.ok(fs.existsSync(path.join(root,pack.root,file)))
+  game.press('start')
+  game.press('skip')
+  events.hide()
+  events.load.success()
+  assert.equal(live.size,0, 'late music must not start in the background')
+  events.show()
+  assert.equal(played.at(-1),'search')
+  const music = [...live][0]
+  assert.ok(music.loop)
+  game.press('zoom')
+  assert.equal(played.at(-1),'zoom_in')
+  events.interrupt()
+  events.hide()
+  events.restore()
+  assert.equal(live.size,0)
+  events.show()
+  assert.ok(live.has(music), 'resume the paused track in place')
+  game.press('home')
+  assert.equal(played.at(-1),'home')
+  assert.ok(!live.has(music))
+  const fail = mockAudio()
+  const other = boot(390,844,47,34,{audio:fail})
+  fail.events.load.fail()
+  other.press('rank')
+  assert.equal(fail.played.at(-1),'rank')
+  fail.api.createInnerAudioContext = () => { throw Error('no audio') }
+  other.press('close')
+  other.press('start')
+  other.press('skip')
+  assert.ok(other.state.ready)
+  console.log('Audio load, suspension, interruption and fallback passed')
+}
+
 async function run(width, height, top, bottom) {
-  const { state, layout, send, touch, tap, press } = boot(width, height, top, bottom)
+  const audio = width === 390 ? mockAudio() : null
+  const { state, layout, send, touch, tap, press } = boot(width, height, top, bottom, {audio})
+  if (audio) audio.events.load.success()
   noLevelPicker(layout)
   press('rank')
   assert.equal(state.modal, 'rank', 'friends panel should open without the WeChat API')
@@ -133,6 +201,7 @@ async function run(width, height, top, bottom) {
   assert.equal(state.credits, 0, 'returning from the home screen must not refill credits')
 
   const b = layout().board
+  const beforePinch = audio && audio.played.length
   const point = (x, y) => [b.x + b.w * x, b.y + b.h * y]
   const left = touch(point(.35, .5))
   const right = touch(point(.65, .5), 1)
@@ -146,6 +215,7 @@ async function run(width, height, top, bottom) {
   const drag = touch(point(.23, .6))
   send('Move', [drag])
   send('End', [], [drag])
+  if (audio) assert.equal(audio.played.length,beforePinch,'no sound while dragging or pinching')
   assert.notDeepEqual(state.view, before, 'remaining finger should pan')
   assert.deepEqual(state.found, [])
   press('zoom')
@@ -155,6 +225,7 @@ async function run(width, height, top, bottom) {
   send('Cancel', [], [mid])
   assert.deepEqual(state.found, [])
 
+  const beforeLevels = audio && audio.played.length
   let total = 0
   for (let index = 0; index < 5; index++) {
     assert.equal(state.index, index)
@@ -171,13 +242,24 @@ async function run(width, height, top, bottom) {
       px < x - 90 || px > x + w + 90 || py < y - 90 || py > y + h + 90))
     assert.ok(blank)
     tap(map(...blank))
+    if (audio && index===0) {
+      assert.equal(audio.played.at(-1),'miss')
+      const count = audio.played.length
+      tap(map(...blank))
+      assert.equal(audio.played.length,count,'throttle rapid misses')
+    }
     assert.deepEqual(state.found, [])
     for (const [i, item] of items.entries()) {
       const [x, y, w, h] = item.hit
       const target = map(...(item.anchor || [x + w / 2, y + h / 2]))
       tap(target)
       assert.ok(state.found.includes(i), state.level.title + ' / ' + item.name)
-      if (i + 1 < items.length) tap(target)
+      if (i + 1 < items.length) {
+        if (audio) assert.equal(audio.played.at(-1),'found_'+(i%3+1))
+        const count = audio && audio.played.length
+        tap(target)
+        if (audio) assert.equal(audio.played.length,count,'duplicate sound')
+      } else if (audio) assert.equal(audio.played.at(-1),index===4?'all_clear':'clear')
       assert.equal(state.found.length, i + 1, 'duplicate tap counted')
     }
     total += items.length
@@ -192,6 +274,14 @@ async function run(width, height, top, bottom) {
   assert.equal(state.progress[state.level.page].bestMs, best, 'replaying must keep the best time')
   assert.deepEqual(state.found, [])
   assert.ok(!state.modal)
+  if (audio) {
+    for (const name of ['home','search','rank','card','hint','locate','zoom_out','start','back','page','tap']) {
+      assert.ok(audio.played.includes(name),name)
+    }
+    for (const file of audio.files) assert.ok(fs.existsSync(path.join(root,file)),file)
+    assert.ok(!audio.played.slice(beforeLevels).includes('search'),'do not restart music between levels')
+    assert.ok(audio.live.size<=4)
+  }
   console.log(width + '×' + height + ': home, tutorial, rank, credits, 5 levels, ' + total + ' targets, gestures and replay passed')
 }
 
@@ -249,13 +339,20 @@ async function video() {
   const ad = { onClose(fn){ close = fn }, offClose(){}, onError(){}, offError(){}, async show(){} }
   const storage = new Map()
   const screen = [390,844,47,34]
-  const game = boot(...screen,{storage,ad})
+  const audio = mockAudio()
+  const game = boot(...screen,{storage,ad,audio})
+  audio.events.load.success()
   const {press,state,touch,send} = game
   const tick = () => new Promise(resolve => setImmediate(resolve))
   for (const action of ['start','skip','hint','locate','hint','locate','watch']) press(action)
   await tick()
+  audio.events.hide()
+  audio.events.show()
+  assert.equal(audio.live.size,0,'ad must stay silent despite onShow')
   close({isEnded:false})
   await tick()
+  assert.equal(audio.played.at(-1),'search')
+  assert.ok(!audio.played.includes('reward'))
   assert.equal(state.credits,0)
   press('watch')
   await tick()
@@ -266,6 +363,8 @@ async function video() {
   await tick()
   send('End',[],[finger])
   assert.equal(state.credits,3)
+  assert.equal(audio.played.filter(n=>n==='reward').length,1)
+  assert.ok(fs.existsSync(path.join(root,'assets/sfx/reward.mp3')))
   assert.equal(state.modal,'hint')
   press('locate')
   assert.equal(state.credits,2)
@@ -339,6 +438,7 @@ async function remoteAndBanner() {
 }
 
 async function main() {
+  audioLifecycle()
   await run(320, 568, 20, 0)
   await run(390, 844, 47, 34)
   regressions()
