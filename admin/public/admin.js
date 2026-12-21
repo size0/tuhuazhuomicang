@@ -91,14 +91,14 @@ function updateToolbar() {
   changed = JSON.stringify(draft) !== JSON.stringify(state.config)
   const pending = changed || state.dirty
   const editing = view !== 'overview' || pending
-  const staging = view === 'editor' && staged(stage)
+  const staging = view === 'editor' && staged(stage) && !pending
   byId('status').textContent = changed ? '修改未保存' : staging ? '待打包' : state.dirty ? '草稿待发布' : '已发布'
   byId('status').classList.toggle('pending',pending || staging)
   const date = state.publishedAt ? new Date(state.publishedAt).toLocaleString('zh-CN',{hour12:false}) : ''
   byId('revision').textContent = '线上配置 v'+state.revision+(date?'  ·  '+date+' 发布':'')
   byId('refresh').hidden = view !== 'overview' || pending
   for (const id of ['save','discard','publish']) byId(id).hidden = !editing
-  byId('save').textContent = staging || stagedChanges() ? '保存修改' : '保存草稿'
+  byId('save').textContent = stagedChanges() ? '保存修改' : '保存草稿'
   byId('discard').textContent = changed ? '放弃修改' : '丢弃草稿'
   byId('save').disabled = !changed
   byId('discard').disabled = !pending
@@ -240,7 +240,7 @@ byId('save').onclick = () => {
   if (validate()) submit('draft')
 }
 byId('publish').onclick = () => confirmAction('发布到小游戏？',
-  '仅发布当前游戏包内的关卡和广告配置。待打包关卡仍保留在后台。此操作不会上传微信代码版本。','确认发布',
+  '发布全局时间、当前游戏包内的关卡和广告配置。待打包关卡仍保留在后台。此操作不会上传微信代码版本。','确认发布',
   () => submit('publish','配置已发布。'))
 byId('discard').onclick = () => {
   if (changed) return confirmAction('放弃未保存的修改？',
@@ -344,7 +344,7 @@ function editor() {
   byId('stage').value = stage
   byId('staged-note').hidden = !staged(stage)
   byId('title').value = level().title
-  for (const field of timingFields) field.value = level()[field.id] ?? ''
+  for (const field of timingFields) field.value = draft.timing[field.id] ?? ''
   showTiming()
   byId('items').replaceChildren(...level().items.map((entry,i) => {
     const button = el('button')
@@ -365,20 +365,20 @@ function inspector() {
   refreshHit()
 }
 byId('stage').onchange = event => { stage = Number(event.target.value); item = 0; edit(); editor() }
-function invalidTime(map) {
+function invalidTime() {
   return timingFields.find(field => {
-    const n = map[field.id]
+    const n = draft.timing[field.id]
     return !Number.isInteger(n) || n < Number(field.min) || n > Number(field.max)
   })
 }
 function showTiming() {
   const time = seconds => Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
-  const map = level()
-  byId('timing-summary').textContent = invalidTime(map) ? '请检查秒数' :
-    time(map.roundSeconds)+'  ·  加时 '+time(map.extraSeconds)
+  const {roundSeconds,extraSeconds,missSeconds} = draft.timing
+  byId('timing-summary').textContent = invalidTime() ? '请检查秒数' :
+    '倒计时 '+time(roundSeconds)+'  ·  加时 '+time(extraSeconds)+'  ·  '+(missSeconds?'扣时填 0 可关闭':'扣时已关闭')
 }
 for (const field of timingFields) field.oninput = () => {
-  level()[field.id] = field.value === '' ? null : field.valueAsNumber
+  draft.timing[field.id] = field.value === '' ? null : field.valueAsNumber
   showTiming()
   edit()
 }
@@ -499,16 +499,14 @@ for (const slot of slots) {
 byId('banner-format').onchange = event => { draft.ads.banner.format = event.target.value; edit() }
 
 function validate() {
+  const field = invalidTime()
+  if (field) {
+    navigate('editor')
+    alertUser('全局时间设置中，'+field.labels[0].textContent+'须为 '+field.min+' 至 '+field.max+' 的整数',true)
+    field.focus()
+    return false
+  }
   for (const [i,map] of draft.levels.entries()) {
-    const field = invalidTime(map)
-    if (field) {
-      stage = i
-      item = 0
-      navigate('editor')
-      alertUser('第 '+(i+1)+' 关的'+field.labels[0].textContent+'须为 '+field.min+' 至 '+field.max+' 的整数秒',true)
-      field.focus()
-      return false
-    }
     const bad = map.items.findIndex(entry => !entry.tip.trim() || entry.tip.length>36 || hitError(map,entry))
     if (!map.title.trim() || map.title.length>8 || bad>=0) {
       stage = i

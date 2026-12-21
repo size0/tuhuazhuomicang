@@ -6,6 +6,7 @@ const {tmpdir} = require('node:os')
 const {join} = require('node:path')
 const {createServer} = require('../admin/server.cjs')
 const {once} = require('node:events')
+const {DatabaseSync} = require('node:sqlite')
 
 async function run() {
   const password = randomBytes(32).toString('hex')
@@ -62,15 +63,25 @@ async function run() {
     assert.equal(initial.config.levels.length,7)
     const old = await call('config')
     assert.equal(old.config.levels.length,5)
-    assert.deepEqual(initial.config.levels.slice(0,5),old.config.levels)
+    assert.deepEqual(initial.config.timing,{roundSeconds:300,extraSeconds:120,missSeconds:5})
+    assert.deepEqual(old.config.timing,initial.config.timing)
+    assert.deepEqual(initial.config.levels.slice(0,5).map(map=>({...map,...initial.config.timing})),old.config.levels)
     for (const level of initial.config.levels) {
-      assert.deepEqual([level.roundSeconds,level.extraSeconds,level.missSeconds],[300,120,5])
+      for (const key of Object.keys(initial.config.timing)) assert.ok(!Object.hasOwn(level,key))
     }
     for (const [key,value] of [['roundSeconds',0],['roundSeconds',3601],['extraSeconds','90'],
       ['extraSeconds',1.25],['missSeconds',-3],['missSeconds',null]]) {
       const invalid = structuredClone(initial.config)
-      invalid.levels[1][key] = value
+      invalid.timing[key] = value
       await call('draft',{version:initial.version,config:invalid},400)
+    }
+    const legacy = structuredClone(initial.config)
+    delete legacy.timing
+    await call('draft',{version:initial.version,config:legacy},400)
+    for (const index of [0,5]) {
+      const override = structuredClone(initial.config)
+      override.levels[index].roundSeconds = 410
+      await call('draft',{version:initial.version,config:override},400)
     }
     const staged = initial.config.levels.slice(5)
     assert.deepEqual(staged.map(l=>[l.page,l.title]),[[901,'乐谱飞啦'],[903,'狮王理发']])
@@ -85,7 +96,6 @@ async function run() {
     await call('draft',{version:initial.version,config:wrong},400)
     const edit = structuredClone(initial.config)
     edit.levels[5].title = '乐谱试改'
-    edit.levels[5].roundSeconds = 410
     const pinwheel = edit.levels[6].items[0]
     pinwheel.tip = '看吹风机的叶片。'
     pinwheel.hit[0] += 5
@@ -94,7 +104,8 @@ async function run() {
     assert.equal(pending.dirty,false)
     assert.ok(pending.version>initial.version)
     assert.equal(pending.config.levels[5].title,edit.levels[5].title)
-    assert.equal(pending.config.levels[5].roundSeconds,410)
+    assert.deepEqual(pending.config.timing,initial.config.timing)
+    assert.ok(!Object.hasOwn(pending.config.levels[5],'roundSeconds'))
     const moved = pending.config.levels[6].items[0]
     assert.equal(moved.tip,pinwheel.tip)
     assert.deepEqual(moved.hit,pinwheel.hit)
@@ -115,7 +126,7 @@ async function run() {
     assert.equal(version,pending.version)
     assert.deepEqual(config,pending.config)
     config.levels[0].title = '测试关卡'
-    Object.assign(config.levels[0],{roundSeconds:210,extraSeconds:45,missSeconds:0})
+    Object.assign(config.timing,{roundSeconds:210,extraSeconds:45,missSeconds:0})
     const hit = config.levels[0].items[0].hit
     config.levels[0].items[0].hit = [0,0,1,1]
     await call('draft',{version,config},400)
@@ -125,6 +136,7 @@ async function run() {
     config.ads.banner.id = 'adunit-testonly'
     const saved = await call('draft',{version,config})
     assert.equal(saved.dirty,true)
+    assert.deepEqual(saved.config.timing,config.timing)
     assert.deepEqual(await call('config'),old)
     await call('publish',{version},409)
     // 另存待打包地图，不应覆盖已有草稿或被后来的丢弃操作撤销。
@@ -135,7 +147,8 @@ async function run() {
     assert.equal(mixed.config.levels[0].title,'测试关卡')
     const discarded = await call('discard',{version:mixed.version})
     assert.deepEqual(discarded.config.ads,old.config.ads)
-    assert.deepEqual(discarded.config.levels.slice(0,5),old.config.levels)
+    assert.deepEqual(discarded.config.timing,old.config.timing)
+    assert.deepEqual(discarded.config.levels.slice(0,5),initial.config.levels.slice(0,5))
     assert.deepEqual(discarded.config.levels.slice(5),mixed.config.levels.slice(5))
     const again = await call('draft',{version:discarded.version,config})
     const live = await call('publish',{version:again.version})
@@ -145,9 +158,26 @@ async function run() {
     const published = await call('config')
     assert.equal(published.config.levels.length,5)
     assert.equal(published.config.levels[0].title,'测试关卡')
-    assert.deepEqual(published.config.levels[0],config.levels[0])
-    assert.deepEqual(published.config.levels[1],old.config.levels[1])
+    assert.deepEqual(published.config.timing,config.timing)
+    const expected = config.levels.slice(0,5).map(map=>({...map,...config.timing}))
+    assert.deepEqual(published.config.levels,expected)
+    assert.deepEqual(require('../minigame/js/catalog').normalize(published.config).levels,expected)
     assert.deepEqual(published.config.ads,config.ads)
+    // 测试库核对只保存一份时间，再模拟旧版逐关配置和未设置时间的配置。
+    const fixture = new DatabaseSync(file)
+    try {
+      const stored = JSON.parse(fixture.prepare('SELECT live FROM settings').get().live)
+      assert.deepEqual(stored.timing,config.timing)
+      assert.deepEqual(stored.levels,config.levels.slice(0,5))
+      const replace = fixture.prepare('UPDATE settings SET live=? WHERE id=1')
+      const legacyLevels = structuredClone(expected)
+      legacyLevels[1].roundSeconds = 359
+      replace.run(JSON.stringify({levels:legacyLevels,ads:config.ads}))
+      assert.deepEqual(await call('config'),published)
+      replace.run(JSON.stringify({levels:stored.levels,ads:config.ads}))
+      assert.deepEqual((await call('state')).config.timing,initial.config.timing)
+      replace.run(JSON.stringify(stored))
+    } finally { fixture.close() }
     await call('event',{page:6,event:'invalid'},400)
     await call('event',{page:6,event:'locate'})
     const stats = (await call('state')).stats

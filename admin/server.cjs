@@ -6,10 +6,26 @@ const {DatabaseSync} = require('node:sqlite')
 const {createHash,randomBytes,timingSafeEqual,scrypt} = require('node:crypto')
 const derive = require('node:util').promisify(scrypt)
 const {isDeepStrictEqual} = require('node:util')
-const {normalize,updateLevel} = require('../minigame/js/catalog')
+const {normalize,updateLevel,defaultTiming} = require('../minigame/js/catalog')
 const levels = require('../minigame/js/levels')
 const staged = [require('./staged/p901.json'),require('./staged/p903.json')]
 const stagedImages = new Set(staged.flatMap(l => [l.page,...l.items.map(i=>i.iconPage)]))
+
+// 草稿和已发布配置只存一份全局时间。旧配置沿用第一关的时间或默认值。
+const timingKeys = Object.keys(defaultTiming)
+function mapOnly({roundSeconds,extraSeconds,missSeconds,...map}) { return map }
+function settings(raw) {
+  const legacy = raw.timing === undefined
+  const source = legacy ? raw.levels[0] : raw.timing
+  const timing = {}
+  for (const key of timingKeys) {
+    timing[key] = legacy && source[key] === undefined ? defaultTiming[key] : source[key]
+    if (!Number.isInteger(timing[key])) throw new Error('全局时间须填写整数秒')
+  }
+  // 复用小游戏的秒数范围和关卡校验，不接受单关覆盖。
+  const checked = normalize({ads:raw.ads,levels:raw.levels.map(map=>({...map,...timing}))})
+  return {levels:checked.levels.map(mapOnly),ads:checked.ads,timing}
+}
 
 // 待打包地图独立保存。图例和形状来自随服务部署的原稿，编辑框只改变位置与比例。
 function normalizeStaged(raw,base) {
@@ -25,11 +41,11 @@ function normalizeStaged(raw,base) {
       (y + (v*height-b)*h/d)/height
     ])
   })
-  return map
+  return mapOnly(map)
 }
 
 const base = '/huabao/'
-const initial = normalize({levels,ads:{
+const initial = settings({levels,ads:{
   banner:{enabled:false,id:'',format:'custom'},rewarded:{enabled:false,id:''}
 }})
 const events = ['start','clear','locate','reward']
@@ -85,7 +101,7 @@ function database(file) {
   }
   function state() {
     const {version,revision,publishedAt,live,draft} = get.get()
-    const config = normalize(JSON.parse(draft||live))
+    const config = settings(JSON.parse(draft||live))
     const packagedCount = config.levels.length
     for (const map of staged) config.levels.push(normalizeStaged(JSON.parse(getMap.get(map.page).data),map))
     return {version,revision,publishedAt,dirty:!!draft,config,packagedCount,stats:stats()}
@@ -96,15 +112,18 @@ function database(file) {
     if (action === 'draft') {
       const maps = body.config?.levels
       if (!Array.isArray(maps) || maps.length!==levels.length+staged.length) reject(400,'关卡数量已变更，请刷新后重试')
+      if (!body.config.timing || maps.some(map=>timingKeys.some(key=>map?.[key] !== undefined))) {
+        reject(400,'时间设置已改为全局，请刷新后台后重试')
+      }
       let config, pending
       try {
-        config = normalize({levels:maps.slice(0,levels.length),ads:body.config.ads})
+        config = settings({levels:maps.slice(0,levels.length),ads:body.config.ads,timing:body.config.timing})
         pending = staged.map((base,i)=>normalizeStaged(maps[levels.length+i],base))
       } catch (err) { reject(400,err.message) }
       db.exec('BEGIN IMMEDIATE')
       try {
         const current = get.get()
-        const same = isDeepStrictEqual(config,normalize(JSON.parse(current.draft||current.live)))
+        const same = isDeepStrictEqual(config,settings(JSON.parse(current.draft||current.live)))
         const draft = same ? current.draft : JSON.stringify(config)
         if (!statement.draft.run(draft,body.version).changes) reject(409,'版本已更新，请刷新后重试')
         for (const map of pending) saveMap.run(JSON.stringify(map),map.page)
@@ -121,7 +140,10 @@ function database(file) {
   }
   function published() {
     const {live,revision} = get.get()
-    return {revision,config:normalize(JSON.parse(live))}
+    const config = settings(JSON.parse(live))
+    // 已上传的微信 1.1.0 从关卡读取时间，仅在下发时展开。
+    config.levels = config.levels.map(map=>({...map,...config.timing}))
+    return {revision,config}
   }
   const current = db.prepare('SELECT salt,derived FROM administrator WHERE id=1')
   const register = db.prepare('INSERT OR IGNORE INTO administrator VALUES (1,?,?)')
