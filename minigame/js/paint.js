@@ -21,7 +21,8 @@ function background(c,l,state) {
     return
   }
   if (state.screen !== 'play') return
-  const k = Math.min(s,(capLeft-board.x-47*s)/221)
+  const titleX = board.x+65*s
+  const k = Math.min(s,(capLeft-titleX+2*s)/221)
   const mid = top+brand*.5
   c.save()
   c.translate(cx(l.home),mid)
@@ -31,7 +32,7 @@ function background(c,l,state) {
   path(c,[[-11,0],[0,-10],[11,0]],null,ink,2)
   c.restore()
   c.save()
-  c.translate(board.x+49*s,mid)
+  c.translate(titleX,mid)
   c.scale(k,k)
   cat(c,0,-22,.94)
   path(c,[[54,6],[111,2,191,4],[188,8],[196,11],[110,10,56,14]],gold,null)
