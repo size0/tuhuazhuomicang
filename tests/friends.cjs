@@ -194,6 +194,34 @@ async function testSync() {
   await tick()
   assert.equal(saves,2,'missing detail must not overwrite an existing score')
   assert.ok(texts.includes('成绩未同步'))
-  console.log('Friend ranking, catalog growth, pagination, cloud merge, failures, timeout and stale callbacks passed')
+  let identify, images = [], painted = []
+  wx.getFriendCloudStorage = opts => { requests.push(opts) }
+  wx.getUserInfo = opts => { identify = opts }
+  wx.createImage = () => { const img = {}; images.push(img); return img }
+  ctx.drawImage = img => painted.push(img.src)
+  const friends = Array.from({length:6},(_,i)=>({
+    ...record('同名好友',2,61001+i),openid:'id'+i,avatarUrl:'photo'+i
+  }))
+  show().success({data:friends})
+  assert.deepEqual(identify.openIdList,['selfOpenId'])
+  identify.success({data:[{openId:'id5'}]})
+  await tick()
+  assert.ok(texts.includes('我的排名') && texts.includes('第 6 名') && texts.includes('01:01'))
+  assert.ok(!texts.some(t=>t.includes('01:01.')))
+  images[0].onerror()
+  const mine = images.find(img=>img.src==='photo5')
+  mine.onload()
+  assert.deepEqual(painted,['photo5'])
+  handle({type:'next'})
+  assert.ok(texts.includes('第 6 名'))
+  assert.equal(painted.length,3)
+  handle({type:'hide'})
+  images[2].onload()
+  assert.deepEqual(texts,[])
+  show().success({data:friends})
+  identify.fail({})
+  await tick()
+  assert.ok(texts.includes('暂未获取') && !texts.includes('第 6 名'))
+  console.log('Friend ranking, avatars, self identity, pagination, cloud merge, failures, timeout and stale callbacks passed')
 }
 testSync().catch(err => { console.error(err); process.exitCode = 1 })

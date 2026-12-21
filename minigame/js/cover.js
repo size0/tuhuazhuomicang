@@ -129,7 +129,9 @@ function leaderboard(c,l,state,levels) {
   const time = duration(summary.ms)
   if (rank.status === 'list') {
     text(c,'正在读取好友成绩…',x,cy(list),15*s,green)
-    c.drawImage(rank.canvas,list.x,list.y,list.w,list.h)
+    c.drawImage(rank.canvas,list.x,list.y,list.w,364*s)
+    text(c,'只统计从头计时并完成的关卡',x,y+462*s,12*s,'#786b53')
+    return
   } else if (rank.status === 'local') {
     round(c,list,12*s,mint)
     text(c,'我的成绩',x-75*s,list.y+30*s,14*s,green,true)

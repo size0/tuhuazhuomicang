@@ -6,6 +6,52 @@ const ink = '#282b22', green = '#186b54', quiet = '#786f57'
 let rows = [], page = 0, request = 0, timer
 let syncFailed = false, queue = Promise.resolve(), writing = false
 let stages = []
+let profile, avatars = new Map()
+function identity(user) {
+  return {id:user.openid || user.openId || '',url:user.avatarUrl || ''}
+}
+function portrait(url,x,y) {
+  if (url && !avatars.has(url) && wx.createImage) {
+    const cache = avatars
+    cache.set(url,null)
+    try {
+      const image = wx.createImage()
+      image.onload = () => {
+        if (cache !== avatars) return
+        cache.set(url,image)
+        if (rows.length) draw()
+      }
+      image.onerror = () => {}
+      image.src = url
+    } catch (_) {}
+  }
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(x,y,14,0,Math.PI*2)
+  ctx.clip()
+  ctx.fillStyle = '#e1f3e9'
+  ctx.fillRect(x-14,y-14,28,28)
+  const image = avatars.get(url)
+  if (image) ctx.drawImage(image,x-14,y-14,28,28)
+  else {
+    ctx.translate(x,y)
+    ctx.beginPath()
+    ctx.moveTo(-10,-9)
+    ctx.lineTo(-4,-6)
+    ctx.lineTo(4,-6)
+    ctx.lineTo(10,-9)
+    ctx.lineTo(10,3)
+    ctx.quadraticCurveTo(0,15,-10,3)
+    ctx.closePath()
+    ctx.fillStyle = '#fffdf5'
+    ctx.fill()
+    ctx.strokeStyle = ink
+    ctx.lineWidth = 1.4
+    ctx.stroke()
+    text('•ᴗ•',0,1,10)
+  }
+  ctx.restore()
+}
 const positive = n => Number.isSafeInteger(n) && n > 0
 // 新增关卡后，旧包保存的较小关卡总数仍有效。
 const valid = s => s && s.v === 1 && positive(s.total) && s.total <= stages.length &&
@@ -55,7 +101,7 @@ function parse(friend) {
   try { score = JSON.parse(entry.value) } catch (_) { return null }
   if (!valid(score)) return null
   const nickname = typeof friend.nickname === 'string' ? friend.nickname.trim() : ''
-  return { name:nickname || '微信好友', count:score.count, ms:score.ms }
+  return { ...identity(friend),name:nickname || '微信好友', count:score.count, ms:score.ms }
 }
 
 function merge(local,old) {
@@ -121,7 +167,7 @@ function duration(ms) {
   const pad = n => n < 10 ? '0'+n : String(n)
   const sec = Math.floor(ms / 1000)
   if (sec >= 3600) return pad(Math.floor(sec/3600))+':'+pad(Math.floor(sec/60)%60)+':'+pad(sec%60)
-  return pad(Math.floor(sec / 60)) + ':' + pad(sec % 60) + '.' + String(1000+ms%1000).slice(1)
+  return pad(Math.floor(sec / 60)) + ':' + pad(sec % 60)
 }
 
 function text(value,x,y,size,color=ink,align='center',maxWidth=0) {
@@ -140,7 +186,7 @@ function text(value,x,y,size,color=ink,align='center',maxWidth=0) {
 function draw(message,detail) {
   ctx.clearRect(0,0,canvas.width,canvas.height)
   ctx.save()
-  ctx.scale(canvas.width/300,canvas.height/298)
+  ctx.scale(canvas.width/300,canvas.height/364)
   ctx.fillStyle = '#fffefa'
   ctx.fillRect(0,0,300,298)
   if (message) {
@@ -151,7 +197,7 @@ function draw(message,detail) {
     ctx.fillRect(0,0,300,31)
     text('名次',22,16,12,green)
     text('微信好友',47,16,12,green,'left')
-    text('已通关',171,16,12,green)
+    text('已通关',190,16,12,green)
     text('总用时',290,16,12,green,'right')
     const start = page*perPage, pages = Math.ceil(rows.length/perPage)
     rows.slice(start,start+perPage).forEach((r,i) => {
@@ -165,15 +211,30 @@ function draw(message,detail) {
         ctx.fill()
       }
       text(String(rank),22,y,13,rank <= 3 ? ink : quiet)
-      text(r.name,47,y,14,ink,'left',92)
-      text(r.count+' 关',171,y,14,green)
-      text(duration(r.ms),290,y,13,ink,'right',89)
+      portrait(r.url,58,y)
+      text(r.name,78,y,13,ink,'left',79)
+      text(r.count+' 关',190,y,13,green)
+      text(duration(r.ms),292,y,13,ink,'right',73)
     })
     if (page > 0) text('‹ 上一页',50,279,13,green)
     if (!syncFailed) text((page+1)+' / '+pages,150,279,13,quiet)
     if (page+1 < pages) text('下一页 ›',250,279,13,green)
   }
   if (syncFailed) text('成绩未同步',150,279,12,'#a94a24')
+  if (rows.length) {
+    const id = profile && profile.id
+    const index = id ? rows.findIndex(r=>r.id===id) : -1
+    const me = rows[index]
+    ctx.fillStyle = '#fff1bc'
+    ctx.fillRect(0,311,300,53)
+    portrait((me && me.url) || (profile && profile.url),25,337)
+    text('我的排名',49,327,12,quiet,'left')
+    text(me ? '第 '+(index+1)+' 名' : id ? '暂无排名' : '暂未获取',49,347,14,ink,'left')
+    if (me) {
+      text('已通关 '+me.count+' 关',166,337,13,green)
+      text(duration(me.ms),292,337,13,ink,'right')
+    }
+  }
   ctx.restore()
 }
 
@@ -219,6 +280,16 @@ wx.onMessage(msg => {
     const id = ++request
     clearTimeout(timer)
     rows = []
+    avatars = new Map()
+    profile = null
+    if (msg.type === 'show' && wx.getUserInfo) {
+      const session = avatars
+      cloud('getUserInfo',{openIdList:['selfOpenId']}).then(res=>{
+        if (session !== avatars || !res || !res.data || !res.data[0]) return
+        profile = identity(res.data[0])
+        if (rows.length) draw()
+      }).catch(()=>{})
+    }
     page = 0
     syncFailed = false
     if (msg.type === 'hide') ctx.clearRect(0,0,canvas.width,canvas.height)

@@ -16,7 +16,7 @@ function duration(ms) {
   const sec = Math.floor(ms/1000)
   const pad = n => n < 10 ? '0'+n : String(n)
   if (sec >= 3600) return pad(Math.floor(sec/3600))+':'+pad(Math.floor(sec/60)%60)+':'+pad(sec%60)
-  return pad(Math.floor(sec/60))+':'+pad(sec%60)+'.'+String(1000+ms%1000).slice(1)
+  return pad(Math.floor(sec/60))+':'+pad(sec%60)
 }
 function api(wx, name, data = {}) {
   return new Promise((resolve,reject) => wx[name]({...data,success:resolve,fail:reject}))
@@ -86,7 +86,7 @@ function create(wx, refresh) {
       context = wx.getOpenDataContext()
       const canvas = context.canvas
       canvas.width = Math.round(area.w*dpr)
-      canvas.height = Math.round(area.h*dpr)
+      canvas.height = Math.round(area.h*dpr*364/298)
       context.postMessage({type:'show',key,score:value,stages,width:canvas.width,height:canvas.height})
       result.canvas = canvas
       update('list')
