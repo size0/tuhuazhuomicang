@@ -3,6 +3,7 @@ const canvas = wx.getSharedCanvas()
 const ctx = canvas.getContext('2d')
 const key = 'huabao_friend_v1', perPage = 5
 const ink = '#282b22', green = '#186b54', quiet = '#786f57'
+const crownColors = ['#ffcf4b','#cdd9df','#e6a06d']
 let rows = [], page = 0, request = 0, timer
 let syncFailed = false, queue = Promise.resolve(), writing = false
 let stages = []
@@ -183,6 +184,29 @@ function text(value,x,y,size,color=ink,align='center',maxWidth=0) {
   ctx.fillText(value,x,y)
 }
 
+function drawRank(rank,y) {
+  if (rank > crownColors.length) return text(String(rank),22,y,13,quiet)
+  ctx.save()
+  ctx.translate(22,y)
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = 1.55
+  ctx.fillStyle = crownColors[rank-1]
+  ctx.strokeStyle = ink
+  ctx.beginPath()
+  ctx.moveTo(-10,10)
+  ctx.lineTo(-13,-7)
+  ctx.lineTo(-6,-3)
+  ctx.lineTo(0,-11)
+  ctx.lineTo(6,-3)
+  ctx.lineTo(13,-7)
+  ctx.lineTo(10,10)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  text(String(rank),0,2,12,ink)
+  ctx.restore()
+}
+
 function draw(message,detail) {
   ctx.clearRect(0,0,canvas.width,canvas.height)
   ctx.save()
@@ -204,13 +228,7 @@ function draw(message,detail) {
       const y = 54+45*i, rank = start+i+1
       ctx.fillStyle = '#eee7d2'
       ctx.fillRect(0,y+22,300,1)
-      if (rank <= 3) {
-        ctx.beginPath()
-        ctx.arc(22,y,12,0,2*Math.PI)
-        ctx.fillStyle = ['#ffcc43','#ffdf80','#ffefbc'][rank-1]
-        ctx.fill()
-      }
-      text(String(rank),22,y,13,rank <= 3 ? ink : quiet)
+      drawRank(rank,y)
       portrait(r.url,58,y)
       text(r.name,78,y,13,ink,'left',79)
       text(r.count+' 关',190,y,13,green)

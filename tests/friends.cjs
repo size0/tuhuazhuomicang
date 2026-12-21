@@ -3,9 +3,11 @@ const assert = require('node:assert/strict')
 
 const key = 'huabao_friend_v1'
 let stages = require('../minigame/js/levels').map(level=>level.page)
-let handle, texts = [], requests = []
+let handle, texts = [], requests = [], crowns = []
+const crownColors = ['#ffcf4b','#cdd9df','#e6a06d']
 const ctx = new Proxy({
-  clearRect() { texts = [] },
+  clearRect() { texts = []; crowns = [] },
+  fill() { if (crownColors.includes(this.fillStyle)) crowns.push(this.fillStyle) },
   fillText(str) { texts.push(String(str)) },
   measureText(str) { return { width:Array.from(str).reduce((n,c) => n+(c.charCodeAt(0)<128 ? 7 : 14),0) } }
 }, { get: (obj,k) => obj[k] ?? (() => {}) })
@@ -37,12 +39,17 @@ load.success({data:[
 assert.deepEqual(texts.filter(t => /^[甲乙丙丁戊己异常]+$/.test(t)),['甲','乙','丙','丁','戊'])
 assert.ok(texts.some(t => t.startsWith('01:30')))
 assert.ok(texts.includes('已通关') && texts.includes('总用时'))
+assert.deepEqual(crowns,crownColors)
+assert.deepEqual(texts.filter(s=>/^\d+$/.test(s)),['1','2','3','4','5'])
 handle({type:'next'})
 assert.ok(texts.includes('己') && !texts.includes('甲'))
+assert.deepEqual(crowns,[])
+assert.ok(texts.includes('6'))
 handle({type:'next'})
 assert.ok(texts.includes('己'))
 handle({type:'prev'})
 assert.ok(texts.includes('甲'))
+assert.deepEqual(crowns,crownColors)
 assert.equal(requests.length,1)
 const older = show()
 show().success({data:[]})
@@ -212,6 +219,7 @@ async function testSync() {
   const mine = images.find(img=>img.src==='photo5')
   mine.onload()
   assert.deepEqual(painted,['photo5'])
+  assert.deepEqual(crowns,crownColors)
   handle({type:'next'})
   assert.ok(texts.includes('第 6 名'))
   assert.equal(painted.length,3)
