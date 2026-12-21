@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict')
 
 const key = 'huabao_friend_v1'
+let stages = require('../minigame/js/levels').map(level=>level.page)
 let handle, texts = [], requests = []
 const ctx = new Proxy({
   clearRect() { texts = [] },
@@ -16,7 +17,7 @@ global.wx = {
 }
 require('../minigame/openData/index.js')
 const show = score => {
-  handle({type:'show', key, width:600, height:596, score})
+  handle({type:'show', key, width:600, height:596, score,stages})
   return requests[requests.length-1]
 }
 function record(nickname,count,ms,extra={}) {
@@ -35,6 +36,7 @@ load.success({data:[
 ]})
 assert.deepEqual(texts.filter(t => /^[甲乙丙丁戊己异常]+$/.test(t)),['甲','乙','丙','丁','戊'])
 assert.ok(texts.some(t => t.startsWith('01:30')))
+assert.ok(texts.includes('已通关') && texts.includes('总用时'))
 handle({type:'next'})
 assert.ok(texts.includes('己') && !texts.includes('甲'))
 handle({type:'next'})
@@ -153,6 +155,45 @@ async function testSync() {
   pendingWrite.fail({})
   await tick()
   assert.ok(texts.includes('成绩未同步') && texts.includes('甲'))
-  console.log('Friend ranking, pagination, cloud merge, failures, timeout and stale callbacks passed')
+  // 上线更多地图以后，旧版成绩仍可合并，合计超过一小时的用时也能完整显示。
+  stages = [...stages,...Array.from({length:106},(_,i)=>101+i)]
+  delete require.cache[require.resolve('../minigame/openData/index.js')]
+  require('../minigame/openData/index.js')
+  remote = score({6:700})
+  wx.setUserCloudStorage = opts => {
+    remote = JSON.parse(opts.KVDataList[0].value)
+    opts.success({})
+  }
+  wx.getFriendCloudStorage = opts => opts.success({data:[
+    record('旧包成绩',3,81000),record('新包成绩',16,3723000,{total:20})
+  ]})
+  show({...score({101:200}),total:stages.length})
+  await tick()
+  assert.deepEqual(remote.times,{6:700,101:200})
+  assert.equal(remote.total,stages.length)
+  assert.ok(texts.includes('16 关') && texts.includes('01:02:03') && texts.includes('旧包成绩'))
+  let data = [], saves = 0
+  wx.getUserCloudStorage = opts => opts.success({KVDataList:data.filter(e=>opts.keyList.includes(e.key))})
+  wx.setUserCloudStorage = opts => {
+    saves++
+    data = opts.KVDataList
+    opts.success({})
+  }
+  const best = {...score(Object.fromEntries(stages.map(k=>[k,240000]))),total:stages.length}
+  show(best)
+  await tick()
+  assert.ok(data.length>1)
+  assert.ok(data.every(e=>Buffer.byteLength(e.key+e.value)<=1024))
+  assert.equal(JSON.parse(data[0].value).count,111)
+  show({...score({101:130000}),total:111})
+  await tick()
+  assert.equal(saves,2)
+  assert.equal(JSON.parse(data[0].value).ms,best.ms-110000)
+  data.pop()
+  show({...score({101:100000}),total:111})
+  await tick()
+  assert.equal(saves,2,'missing detail must not overwrite an existing score')
+  assert.ok(texts.includes('成绩未同步'))
+  console.log('Friend ranking, catalog growth, pagination, cloud merge, failures, timeout and stale callbacks passed')
 }
 testSync().catch(err => { console.error(err); process.exitCode = 1 })

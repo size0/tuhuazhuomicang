@@ -101,12 +101,20 @@
         <div class="panels">
           <article class="paper stage">
             <div class="row"><h2>原画校准</h2><select id="stage" aria-label="选择编辑的关卡"></select></div>
+            <p id="staged-note" hidden>本关仅保存在后台，需随新版游戏包上线。</p>
             <canvas id="picture" aria-label="关卡原画与当前藏物命中区域"></canvas>
             <p>点击原画移动命中框，按住拖动可重画。红圈标示所选藏物。</p>
           </article>
           <article class="paper detail">
             <label for="title">关卡名称</label>
             <input id="title" maxlength="8" required>
+            <div class="row"><h3>本关时间 <small>秒</small></h3><span id="timing-summary"></span></div>
+            <div class="coords timing">
+              <label>倒计时<input type="number" min="1" max="3600" id="roundSeconds" required></label>
+              <label>广告加时<input type="number" min="1" max="3600" id="extraSeconds" required></label>
+              <label>点错扣时<input type="number" min="0" max="3600" id="missSeconds" required></label>
+            </div>
+            <p class="timing-tip">点错扣时填 0 可关闭。新手关不限时。</p>
             <h3>选择藏物</h3>
             <div id="items"></div>
             <div class="row"><label for="tip" id="tip-label"></label><span id="tip-length"></span></div>
@@ -140,10 +148,10 @@
           <article class="paper slot">
             <div class="row"><h2>激励视频</h2><label class="toggle"><input type="checkbox" id="rewarded-enabled" role="switch" aria-label="启用激励视频"><span></span></label></div>
             <div class="sample video-preview" aria-hidden="true">
-              <div><svg class="ic"><use href="#start"/></svg><b>+3</b></div>
+              <div><svg class="ic"><use href="#start"/></svg><b>+1</b></div>
               <strong>看视频领取</strong>
             </div>
-            <p>每关免费定位 1 次。用完后玩家可自愿观看完整视频，再获本关 3 次定位。文字提示始终免费。</p>
+            <p>每关免费提示 1 次。玩家看完广告可补充 1 次提示，或在时间到后加时。加时秒数在「关卡管理」中单独设置。新手关无广告。</p>
             <label for="rewarded-id">激励视频广告位 ID</label>
             <input id="rewarded-id" maxlength="71" spellcheck="false" placeholder="adunit-…" autocomplete="off">
           </article>

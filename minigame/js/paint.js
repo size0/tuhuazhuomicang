@@ -1,6 +1,6 @@
 const {ink,green,gold,red,mint,paper,tau,round,dot,path,text,spark,check,lens,bulb,cat,white,cx,cy,raised,label} = require('./ink')
 const {project,clamp} = require('./geometry')
-const {cover,tutorial,leaderboard} = require('./cover')
+const {cover,preferences,leaderboard} = require('./cover')
 const {duration} = require('./ranking')
 
 function background(c,l,state) {
@@ -13,6 +13,13 @@ function background(c,l,state) {
   c.lineWidth = .8*s
   c.strokeStyle = '#efe6ca'
   c.stroke()
+  if (state.screen === 'tutorial') {
+    const y = cy(l.home)
+    cat(c,l.bar.x,y-18*s,.76*s)
+    text(c,'新手关',l.bar.x+48*s,y,20*s,ink,true,'left')
+    text(c,state.fromStart?'跳过  ›':'返回首页',cx(l.home),y,15*s,green,true)
+    return
+  }
   if (state.screen !== 'play') return
   const k = Math.min(s,(capLeft-board.x-47*s)/221)
   const mid = top+brand*.5
@@ -39,15 +46,27 @@ function background(c,l,state) {
   require('./ink').seal(c,207,0,1.03)
   c.restore()
 }
+function clockFace(c,x,y,r,face) {
+  dot(c,x,y,r,face)
+  path(c,[[x,y-r*.58],[x,y],[x+r*.43,y+r*.22]],null,ink,r*.19)
+  dot(c,x,y,r*.12,ink)
+}
 function topbar(c,l,state) {
   const {s,bar,board} = l, y = cy(bar), right = bar.x+bar.w
   const page = {...bar, h:bar.h+board.h}
   raised(c,page,s,green,12,3)
-  text(c,'第 '+(state.index+1)+' 关  '+state.level.title,bar.x+16*s,y+.5*s,state.level.title.length>6?16*s:18*s,white,true,'left')
-  const count = state.found.length
-  dot(c,right-70*s,y,8*s,gold)
-  check(c,right-70*s,y,7.5*s,ink)
-  text(c,count+' / '+state.level.items.length,right-36*s,y+.4*s,15*s,white,true)
+  const name = state.screen==='tutorial' ? state.level.title : '第 '+(state.index+1)+' 关  '+state.level.title
+  text(c,name,bar.x+16*s,y+.5*s,state.level.title.length>6?16*s:18*s,white,true,'left')
+  if (state.screen === 'tutorial') {
+    dot(c,right-70*s,y,8*s,gold)
+    check(c,right-70*s,y,7.5*s,ink)
+    text(c,state.found.length+' / '+state.level.items.length,right-36*s,y+.4*s,15*s,white,true)
+    return
+  }
+  const seconds = Math.max(0,Math.ceil((state.limitMs-state.elapsed)/1000))
+  const time = String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')
+  clockFace(c,right-73*s,y,8.5*s,gold)
+  text(c,time,right-36*s,y+.4*s,17*s,seconds<=30?gold:white,true)
 }
 function icon(c,images,page,item,x,y,mw,mh) {
   const [sx,sy,sw,sh] = item.icon
@@ -122,8 +141,18 @@ function scene(c,l,state,images,now) {
       }
     }
     if (fx && fx.miss) {
-      const t = clamp((fx.end-now)/320,0,1)
+      const t = clamp((fx.end-now)/(fx.penalty?680:320),0,1)
       dot(c,fx.miss.x,fx.miss.y,(22-16*t)*s,null,'rgba(90,94,80,'+t+')',1.9*s)
+      if (fx.penalty) {
+        const label = '−'+fx.penalty+' 秒'
+        const x = clamp(fx.miss.x,b.x+43*s,b.x+b.w-43*s)
+        const y = clamp(fx.miss.y-(44-18*t)*s,b.y+17*s,b.y+b.h-17*s)
+        c.save()
+        c.globalAlpha = Math.min(1,t*3)
+        round(c,{x:x-38*s,y:y-13*s,w:76*s,h:26*s},13*s,'#b93423',white,1.5*s)
+        text(c,label,x,y,15*s,white,true)
+        c.restore()
+      }
     }
     if (state.clue) {
       const target = m.rect(lev.items[state.clue.i].hit)
@@ -151,24 +180,44 @@ function tray(c,l,state,images) {
     }
     path(c,[[a-4*s,b],[a+4*s,b]],null,ink,2*s)
   }
-  raised(c,hint,s,gold,9,1.8)
-  if (done) check(c,hint.x+18*s,y,11*s,green)
-  else bulb(c,hint.x+18*s,y,.86*s)
-  text(c,done?'完成':'提示',hint.x+49*s,y+.4*s,15*s,ink,true)
-  const cols = Math.ceil(tiles.length/2)
+  const training = state.screen==='tutorial'
+  raised(c,hint,s,l.hintAction?gold:'#f1efe6',9,1.8)
+  if (l.hintAction === 'watch') {
+    const x = hint.x+15*s
+    dot(c,x,y,9*s,ink)
+    path(c,[[x-2.5*s,y-4.5*s],[x+4.5*s,y],[x-2.5*s,y+4.5*s]],gold,null)
+    text(c,'看广告',hint.x+48*s,y-6*s,12*s,ink,true)
+    text(c,'提示 +1',hint.x+48*s,y+7*s,11*s,ink,true)
+  } else if (!l.hintAction) {
+    text(c,state.adBusy?'加载中…':state.clue?'提示中':'已用完',cx(hint),y,13*s,'#746d60',true)
+  } else {
+    if (done) check(c,hint.x+18*s,y,11*s,green)
+    else bulb(c,hint.x+18*s,y,.86*s)
+    text(c,done?'完成':'提示',hint.x+47*s,y+.4*s,15*s,ink,true)
+    if (!done && !training) {
+      const x = hint.x+hint.w-4*s, by = hint.y+hint.h-4*s
+      dot(c,x,by,9*s,green,white,1.5*s)
+      text(c,String(state.credits),x,by,12*s,white,true)
+    }
+  }
+  const cols = training ? tiles.length : Math.ceil(tiles.length/2)
+  if (training) {
+    const tips = ['对照下方图例，点出画里的 3 件物品','找到啦！试试双指放大画面','还差一件，点「提示」看看线索','全找齐了！点「完成」过关']
+    text(c,tips[state.found.length],cx(r),r.y+55*s,14*s,green,true)
+  }
   if (c.setLineDash) c.setLineDash([2*s,4*s])
   for (let i=1;i<cols;i++) {
     const x = tiles[i].x
     path(c,[[x,tiles[0].y+4*s],[x,r.y+r.h-13*s]],null,'#e3dfcd',1.1*s)
   }
-  path(c,[[r.x+10*s,tiles[cols].y],[r.x+r.w-10*s,tiles[cols].y]],null,'#e3dfcd',1.1*s)
+  if (!training) path(c,[[r.x+10*s,tiles[cols].y],[r.x+r.w-10*s,tiles[cols].y]],null,'#e3dfcd',1.1*s)
   if (c.setLineDash) c.setLineDash([])
   if (!state.ready) return
   tiles.forEach((tile,i) => {
     const item = level.items[i], x = cx(tile)
     const solved = state.found.includes(i)
     const labelY = tile.y+tile.h-12*s
-    const artH = Math.min(tile.h-27*s,46*s)
+    const artH = Math.min(tile.h-27*s,(training?55:46)*s)
     const artY = tile.y+(tile.h-17*s)*.5
     if (solved || (state.clue && state.clue.i === i)) {
       round(c,{ x:tile.x+2*s,y:tile.y+2*s,w:tile.w-4*s,h:tile.h-4*s },8*s,solved?'#e6f4e8':'#fff2bb')
@@ -183,7 +232,7 @@ function tray(c,l,state,images) {
       check(c,x,artY,9*s,'white')
     }
   })
-  if (footer > 18*s) {
+  if (!training && footer > 18*s) {
     const y = r.y+r.h+footer*.5+6*s
     text(c,'双指缩放画面   ·   轻点图例看大图',cx(r),y,12*s,'#766b52')
   }
@@ -195,23 +244,28 @@ function dialog(c,l,state,images,levels) {
   c.fillRect(0,0,l.w,l.h)
   raised(c,r,s,white,20,4)
   const win = state.modal === 'win'
-  const reward = state.modal === 'reward'
   dot(c,cx(close),cy(close),13*s,paper,ink,1.4*s)
   for (const d of [-1,1]) path(c,[[cx(close)-4.5*s,cy(close)+4.5*s*d],[cx(close)+4.5*s,cy(close)-4.5*s*d]],null,ink,2*s)
   if (state.modal === 'rank') return leaderboard(c,l,state,levels)
-  text(c,reward?'再来 3 次定位':win?'全部找到了！':state.level.items[state.item].name,
-    x,y+31*s,21*s,ink,true)
-  if (reward) {
-    round(c,{x:x-46*s,y:y+66*s,w:92*s,h:65*s},14*s,green,ink,2*s)
-    path(c,[[x-9*s,y+85*s],[x+14*s,y+98*s],[x-9*s,y+112*s]],white,ink,1.6*s)
-    dot(c,x+44*s,y+125*s,21*s,gold,ink,1.8*s)
-    text(c,'+3',x+44*s,y+125*s,18*s,ink,true)
-    text(c,'完整看完视频，本关增加 3 次定位',x,y+171*s,15*s,ink,true)
-    text(c,state.adMessage || '不看也能继续找，文字提示始终免费',x,y+207*s,13*s,green)
-    label(c,sheet.left,'返回提示',s,paper)
-    label(c,sheet.right,state.adBusy?'加载中…':'看视频领取',s,gold)
+  if (state.modal === 'settings') return preferences(c,l,state)
+  const training = state.screen === 'tutorial'
+  if (state.modal === 'timeout') {
+    text(c,'时间到啦',x,y+31*s,21*s,ink,true)
+    dot(c,x,y+114*s,48*s,gold,ink,2.5*s)
+    clockFace(c,x,y+114*s,39*s,white)
+    spark(c,x-64*s,y+98*s,11*s,gold,ink)
+    spark(c,x+61*s,y+135*s,8*s,red)
+    text(c,'已找到 '+state.found.length+' / '+state.level.items.length+' 件',x,y+190*s,18*s,green,true)
+    const offer = state.videoAvailable
+    const seconds = state.level.extraSeconds
+    const bonus = seconds%60 ? seconds+' 秒' : seconds/60+' 分钟'
+    text(c,offer?'看完广告，保留进度再找 '+bonus:'广告暂不可用，返回首页可保留进度',x,y+220*s,14*s,ink)
+    label(c,sheet.left,offer?'重玩本关':'返回首页',s,paper)
+    label(c,sheet.right,offer?(state.adBusy?'加载中…':'看广告 +'+bonus):'重玩本关',s,gold)
     return
   }
+  text(c,win?'全部找到了！':state.level.items[state.item].name,
+    x,y+31*s,21*s,ink,true)
   if (win) {
     const all = levels.every(lev => {
       const p = state.progress[lev.page]
@@ -222,6 +276,13 @@ function dialog(c,l,state,images,levels) {
     spark(c,x-66*s,y+92*s,12*s,gold,ink)
     spark(c,x+66*s,y+144*s,9*s,gold,ink)
     spark(c,x+52*s,y+69*s,6*s,red)
+    if (training) {
+      text(c,'新手关通过',x,y+195*s,18*s,green,true)
+      text(c,'练习不计时，也不消耗正式关的定位次数',x,y+222*s,13*s,ink)
+      label(c,sheet.left,'再练一次',s,paper)
+      label(c,sheet.right,state.fromStart?'开始游戏':'回到首页',s,gold)
+      return
+    }
     text(c,all?'恭喜你，整本画报都找齐了！':state.level.title+'  ·  找齐 '+state.found.length+' 件物品',x,y+194*s,16*s,green,true)
     text(c,state.untimed?'旧版续玩，重玩本关可计入排行':'本关用时  '+duration(state.elapsed),x,y+222*s,14*s,ink)
     label(c,sheet.left,'再玩一次',s,paper)
@@ -229,6 +290,15 @@ function dialog(c,l,state,images,levels) {
     return
   }
   const item = state.level.items[state.item], hint = state.modal === 'hint'
+  if (!training) {
+    icon(c,images,state.level.page,item,x,y+135*s,214*s,146*s)
+    label(c,sheet.left,'自己找',s,paper)
+    if (sheet.right) {
+      const title = state.credits ? '用提示定位' : state.adBusy ? '加载中…' : '看广告得1次提示'
+      label(c,sheet.right,title,s,gold)
+    }
+    return
+  }
   icon(c,images,state.level.page,item,x,y+115*s,180*s,105*s)
   const message = hint ? item.tip : '仔细看看，它可能转了个方向。'
   const size = 14*s, max = Math.floor((r.w-36*s)/size)
@@ -238,7 +308,7 @@ function dialog(c,l,state,images,levels) {
     text(c,message.slice(i*count,(i+1)*count),x,y+(202+21*(i-(rows-1)/2))*s,size,hint?green:ink,hint)
   }
   label(c,sheet.left,'自己找',s,paper)
-  label(c,sheet.right,hint?(state.credits?'定位 · 余 '+state.credits+' 次':'获取定位'):'给我提示',s,gold)
+  label(c,sheet.right,hint?'免费定位':'给我提示',s,gold)
 }
 
 module.exports = function paint(c,l,state,images,levels,now) {
@@ -247,10 +317,9 @@ module.exports = function paint(c,l,state,images,levels,now) {
   c.imageSmoothingEnabled = true
   c.imageSmoothingQuality = 'high'
   background(c,l,state)
-  if (state.screen === 'tutorial') return tutorial(c,l,state)
   if (state.screen === 'home') {
     cover(c,l,state)
-    if (state.modal === 'rank') dialog(c,l,state,images,levels)
+    if (state.modal) dialog(c,l,state,images,levels)
     return
   }
   topbar(c,l,state)

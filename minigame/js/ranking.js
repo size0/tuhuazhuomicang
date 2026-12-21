@@ -15,6 +15,7 @@ function score(levels, progress) {
 function duration(ms) {
   const sec = Math.floor(ms/1000)
   const pad = n => n < 10 ? '0'+n : String(n)
+  if (sec >= 3600) return pad(Math.floor(sec/3600))+':'+pad(Math.floor(sec/60)%60)+':'+pad(sec%60)
   return pad(Math.floor(sec/60))+':'+pad(sec%60)+'.'+String(1000+ms%1000).slice(1)
 }
 function api(wx, name, data = {}) {
@@ -22,6 +23,7 @@ function api(wx, name, data = {}) {
 }
 // 主域仅能绘出共享画布，好友资料及名次留在开放数据域。
 function create(wx, refresh) {
+  const stages = require('./levels').map(level=>level.page)
   const result = { status:'idle', canvas:null }
   const joined = 'huabao.friends.optIn.v1'
   let context, generation = 0, timer, optedIn = false
@@ -53,7 +55,7 @@ function create(wx, refresh) {
       if (wx.getPrivacySetting && (await api(wx,'getPrivacySetting')).needAuthorization) return
       const entry = await api(wx,'getSetting')
       if (!entry.authSetting || entry.authSetting[scope] !== true) return remember(false)
-      wx.getOpenDataContext().postMessage({type:'sync',key,score:value})
+      wx.getOpenDataContext().postMessage({type:'sync',key,score:value,stages})
     } catch (_) { /* 下次打开榜单时再同步 */ }
   }
   async function show(value,area,dpr,settings=false) {
@@ -85,7 +87,7 @@ function create(wx, refresh) {
       const canvas = context.canvas
       canvas.width = Math.round(area.w*dpr)
       canvas.height = Math.round(area.h*dpr)
-      context.postMessage({type:'show',key,score:value,width:canvas.width,height:canvas.height})
+      context.postMessage({type:'show',key,score:value,stages,width:canvas.width,height:canvas.height})
       result.canvas = canvas
       update('list')
       timer = setInterval(refresh,150)

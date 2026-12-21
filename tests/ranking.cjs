@@ -3,6 +3,11 @@ const ranking = require('../minigame/js/ranking')
 const levels = require('../minigame/js/levels')
 const record = ranking.score(levels,{6:{bestMs:20111},25:{bestMs:34822},49:{untimed:true}})
 assert.deepEqual(record,{v:1,total:5,count:2,ms:54933,times:{6:20111,25:34822}})
+const maps = Array.from({length:100},(_,i)=>({page:i+1}))
+const saved = Object.fromEntries(maps.slice(0,16).map(lev=>[lev.page,{bestMs:240000}]))
+const many = ranking.score(maps,saved)
+assert.equal(many.count,16)
+assert.equal(ranking.duration(many.ms),'01:04:00')
 const posts = []
 const storage = new Map()
 const context = { canvas:{}, postMessage:data => posts.push(data) }
@@ -34,6 +39,7 @@ async function run() {
     assert.equal(rank.result.status,'list')
     assert.equal(context.canvas.width,600)
     assert.deepEqual(posts[0].score,record)
+    assert.deepEqual(posts[0].stages,levels.map(level=>level.page))
     rank.flip('next')
     assert.equal(posts.at(-1).type,'next')
   } finally { rank.hide() }

@@ -1,6 +1,9 @@
 'use strict'
 const assert = require('node:assert/strict')
 const {createHash,randomBytes} = require('node:crypto')
+const {mkdtempSync,rmSync} = require('node:fs')
+const {tmpdir} = require('node:os')
+const {join} = require('node:path')
 const {createServer} = require('../admin/server.cjs')
 const {once} = require('node:events')
 
@@ -10,10 +13,18 @@ async function run() {
   const origin = 'http://127.0.0.1:8000'
   const token = randomBytes(32).toString('hex')
   const setupHash = createHash('sha256').update(token).digest('hex')
-  const app = createServer({file:':memory:',hash,origin,setupHash,setupExpires:Date.now()+60000})
-  app.listen(0,'127.0.0.1')
-  await once(app,'listening')
-  const address = 'http://127.0.0.1:'+app.address().port+'/huabao/'
+  const dir = mkdtempSync(join(tmpdir(),'huabao-test-'))
+  const file = join(dir,'test.db')
+  let app, address
+  async function start() {
+    app = createServer({file,hash,origin,setupHash,setupExpires:Date.now()+60000})
+    app.listen(0,'127.0.0.1')
+    await once(app,'listening')
+    address = 'http://127.0.0.1:'+app.address().port+'/huabao/'
+  }
+  async function close() {
+    if (app?.listening) await new Promise(resolve=>app.close(resolve))
+  }
   let cookie = ''
   async function call(name,body,code=200,overrides={}) {
     const method = !body?'GET':name==='draft'?'PUT':'POST'
@@ -24,16 +35,87 @@ async function run() {
     if (['login','setup'].includes(name) && code===200) cookie = res.headers.get('set-cookie').split(';')[0]
     return res.json()
   }
+  async function asset(name,type) {
+    const res = await fetch(address+'api/assets/'+name,{headers:{cookie}})
+    assert.equal(res.status,200,name)
+    assert.equal(res.headers.get('content-type').split(';')[0],type)
+    return Buffer.from(await res.arrayBuffer())
+  }
   try {
+    await start()
     await call('state',null,401)
     await call('assets/p6.jpg',null,401)
+    for (const page of [901,902,903,904]) await call('assets/p'+page+'.png',null,401)
     await call('login',{password:'wrong'},401)
     await call('login',{password},403,{origin:'https://example.org'})
     await call('login',{password})
-    const {version,config} = await call('state')
-    assert.equal(config.levels.length,5)
+    assert.equal((await asset('p6.jpg','image/jpeg')).readUInt16BE(0),0xffd8)
+    for (const page of [901,902,903,904]) {
+      const bytes = await asset('p'+page+'.png','image/png')
+      assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a')
+      assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],page%2?[1200,1360]:[880,660])
+    }
+    await call('assets/p901.jpg',null,404)
+    await call('assets/p905.png',null,404)
+    const initial = await call('state')
+    assert.equal(initial.packagedCount,5)
+    assert.equal(initial.config.levels.length,7)
     const old = await call('config')
+    assert.equal(old.config.levels.length,5)
+    assert.deepEqual(initial.config.levels.slice(0,5),old.config.levels)
+    for (const level of initial.config.levels) {
+      assert.deepEqual([level.roundSeconds,level.extraSeconds,level.missSeconds],[300,120,5])
+    }
+    for (const [key,value] of [['roundSeconds',0],['roundSeconds',3601],['extraSeconds','90'],
+      ['extraSeconds',1.25],['missSeconds',-3],['missSeconds',null]]) {
+      const invalid = structuredClone(initial.config)
+      invalid.levels[1][key] = value
+      await call('draft',{version:initial.version,config:invalid},400)
+    }
+    const staged = initial.config.levels.slice(5)
+    assert.deepEqual(staged.map(l=>[l.page,l.title]),[[901,'乐谱飞啦'],[903,'狮王理发']])
+    for (const map of staged) {
+      assert.equal(map.items.length,12)
+      assert.ok(map.items.every(it=>it.iconPage===map.page+1))
+    }
+    // 五关旧页面和错误物品顺序都不能覆盖后台待打包的地图。
+    await call('draft',{version:initial.version,config:old.config},400)
+    const wrong = structuredClone(initial.config)
+    wrong.levels[6].items.reverse()
+    await call('draft',{version:initial.version,config:wrong},400)
+    const edit = structuredClone(initial.config)
+    edit.levels[5].title = '乐谱试改'
+    edit.levels[5].roundSeconds = 410
+    const pinwheel = edit.levels[6].items[0]
+    pinwheel.tip = '看吹风机的叶片。'
+    pinwheel.hit[0] += 5
+    pinwheel.anchor[0] += 5
+    const pending = await call('draft',{version:initial.version,config:edit})
+    assert.equal(pending.dirty,false)
+    assert.ok(pending.version>initial.version)
+    assert.equal(pending.config.levels[5].title,edit.levels[5].title)
+    assert.equal(pending.config.levels[5].roundSeconds,410)
+    const moved = pending.config.levels[6].items[0]
+    assert.equal(moved.tip,pinwheel.tip)
+    assert.deepEqual(moved.hit,pinwheel.hit)
+    assert.deepEqual(moved.anchor,pinwheel.anchor)
+    assert.equal(moved.polygon.length,pinwheel.polygon.length)
+    for (const [i,[x,y]] of moved.polygon.entries()) {
+      const [u,v] = pinwheel.polygon[i]
+      assert.ok(Math.abs((x-u)*1200-5)<0.01 && Math.abs(y-v)<0.00001)
+    }
+    await call('draft',{version:initial.version,config:initial.config},409)
+    await call('publish',{version:pending.version},409)
+    assert.deepEqual(await call('config'),old)
+    // 重启并重新登录，确认后台编辑独立持久化。
+    await close()
+    await start()
+    await call('login',{password})
+    const {version,config} = await call('state')
+    assert.equal(version,pending.version)
+    assert.deepEqual(config,pending.config)
     config.levels[0].title = '测试关卡'
+    Object.assign(config.levels[0],{roundSeconds:210,extraSeconds:45,missSeconds:0})
     const hit = config.levels[0].items[0].hit
     config.levels[0].items[0].hit = [0,0,1,1]
     await call('draft',{version,config},400)
@@ -45,13 +127,27 @@ async function run() {
     assert.equal(saved.dirty,true)
     assert.deepEqual(await call('config'),old)
     await call('publish',{version},409)
-    const discarded = await call('discard',{version:saved.version})
-    assert.deepEqual(discarded.config,old.config)
+    // 另存待打包地图，不应覆盖已有草稿或被后来的丢弃操作撤销。
+    config.levels[5].items[0].tip = '留意指向地板的尖角。'
+    const mixed = await call('draft',{version:saved.version,config})
+    assert.equal(mixed.dirty,true)
+    assert.equal(mixed.config.levels[5].items[0].tip,config.levels[5].items[0].tip)
+    assert.equal(mixed.config.levels[0].title,'测试关卡')
+    const discarded = await call('discard',{version:mixed.version})
+    assert.deepEqual(discarded.config.ads,old.config.ads)
+    assert.deepEqual(discarded.config.levels.slice(0,5),old.config.levels)
+    assert.deepEqual(discarded.config.levels.slice(5),mixed.config.levels.slice(5))
     const again = await call('draft',{version:discarded.version,config})
     const live = await call('publish',{version:again.version})
     assert.equal(live.dirty,false)
     assert.equal(live.revision,old.revision+1)
-    assert.equal((await call('config')).config.levels[0].title,'测试关卡')
+    assert.deepEqual(live.config.levels.slice(5),mixed.config.levels.slice(5))
+    const published = await call('config')
+    assert.equal(published.config.levels.length,5)
+    assert.equal(published.config.levels[0].title,'测试关卡')
+    assert.deepEqual(published.config.levels[0],config.levels[0])
+    assert.deepEqual(published.config.levels[1],old.config.levels[1])
+    assert.deepEqual(published.config.ads,config.ads)
     await call('event',{page:6,event:'invalid'},400)
     await call('event',{page:6,event:'locate'})
     const stats = (await call('state')).stats
@@ -73,7 +169,10 @@ async function run() {
     await call('login',{password},401)
     await call('login',{password:next})
     await call('state')
-    console.log('Login, drafts, publish, stats, logout, one-time setup and bootstrap revocation passed')
-  } finally { app.close() }
+    console.log('Login, staged maps, assets, restart, drafts, publish, stats, logout, one-time setup and bootstrap revocation passed')
+  } finally {
+    await close()
+    rmSync(dir,{recursive:true,force:true})
+  }
 }
 run().catch(err=>{console.error(err);process.exitCode=1})

@@ -33,12 +33,16 @@ const views = {overview:'运营概览', editor:'关卡管理', ads:'广告设置
 const metrics = {start:'开始游戏',clear:'完成关卡',locate:'使用定位',reward:'视频奖励'}
 const slots = ['banner','rewarded']
 const coords = ['x','y','width','height'].map(byId)
+const timingFields = ['roundSeconds','extraSeconds','missSeconds'].map(byId)
 const picture = byId('picture')
 const cache = new Map()
+const pngPages = new Set()
 let state, draft, changed = false, busy = false, drawing
 let view = 'overview', metric = 'start', stage = 0, item = 0
 const level = () => draft.levels[stage]
 const target = () => level().items[item]
+const staged = i => i >= (state.packagedCount ?? draft.levels.length)
+const stageName = i => '第 '+(i+1)+' 关  '+draft.levels[i].title+(staged(i) ? ' · 待打包' : '')
 const format = n => Number(n || 0).toLocaleString('zh-CN')
 const clamp = (n,min,max) => Math.min(max,Math.max(min,n))
 
@@ -87,15 +91,21 @@ function updateToolbar() {
   changed = JSON.stringify(draft) !== JSON.stringify(state.config)
   const pending = changed || state.dirty
   const editing = view !== 'overview' || pending
-  byId('status').textContent = changed ? '修改未保存' : state.dirty ? '草稿待发布' : '已发布'
-  byId('status').classList.toggle('pending',pending)
+  const staging = view === 'editor' && staged(stage)
+  byId('status').textContent = changed ? '修改未保存' : staging ? '待打包' : state.dirty ? '草稿待发布' : '已发布'
+  byId('status').classList.toggle('pending',pending || staging)
   const date = state.publishedAt ? new Date(state.publishedAt).toLocaleString('zh-CN',{hour12:false}) : ''
   byId('revision').textContent = '线上配置 v'+state.revision+(date?'  ·  '+date+' 发布':'')
   byId('refresh').hidden = view !== 'overview' || pending
   for (const id of ['save','discard','publish']) byId(id).hidden = !editing
+  byId('save').textContent = staging || stagedChanges() ? '保存修改' : '保存草稿'
+  byId('discard').textContent = changed ? '放弃修改' : '丢弃草稿'
   byId('save').disabled = !changed
   byId('discard').disabled = !pending
   byId('publish').disabled = changed || !state.dirty
+}
+function stagedChanges() {
+  return draft.levels.some((map,i) => staged(i) && JSON.stringify(map)!==JSON.stringify(state.config.levels[i]))
 }
 function edit() {
   alertUser()
@@ -104,6 +114,14 @@ function edit() {
 function restore(value) {
   state = value
   draft = JSON.parse(JSON.stringify(state.config))
+  if (!level()) stage = item = 0
+  if (!target()) item = 0
+  pngPages.clear()
+  draft.levels.forEach((map,i) => {
+    if (!staged(i)) return
+    pngPages.add(map.page)
+    for (const entry of map.items) if (entry.iconPage) pngPages.add(entry.iconPage)
+  })
   byId('login').hidden = true
   byId('workspace').hidden = false
 }
@@ -207,24 +225,31 @@ window.addEventListener('beforeunload',event => {
 function submit(action,feedback) {
   run(async () => {
     const payload = {version:state.version}
+    const savedStaged = action === 'draft' && stagedChanges()
     if (action === 'draft') payload.config = draft
     restore(await api(action,action === 'draft'?'PUT':'POST',payload))
     navigate(view)
+    if (action === 'draft') {
+      feedback = savedStaged ? '待打包关卡已保存到后台，需随新版游戏包上线。' : '修改已保存。'
+      if (state.dirty) feedback += '当前游戏包的配置草稿待发布。'
+    }
     alertUser(feedback)
   })
 }
 byId('save').onclick = () => {
-  if (validate()) submit('draft','修改已保存。发布后小游戏才会使用新配置。')
+  if (validate()) submit('draft')
 }
 byId('publish').onclick = () => confirmAction('发布到小游戏？',
-  '已保存的关卡和广告配置将一并生效。此操作不会上传微信代码版本。','确认发布',
+  '仅发布当前游戏包内的关卡和广告配置。待打包关卡仍保留在后台。此操作不会上传微信代码版本。','确认发布',
   () => submit('publish','配置已发布。'))
-byId('discard').onclick = () => confirmAction('丢弃未发布的修改？',
-  '关卡和广告设置都会恢复为线上版本，已保存的草稿也会被清除。','确认丢弃',
-  () => {
-    if (state.dirty) submit('discard','已恢复线上配置。')
-    else { restore(state); navigate(view) }
-  })
+byId('discard').onclick = () => {
+  if (changed) return confirmAction('放弃未保存的修改？',
+    '所有关卡和广告设置将恢复到上次保存的状态。已保存的草稿会保留。','确认放弃',
+    () => { restore(state); navigate(view) })
+  confirmAction('丢弃已保存的草稿？',
+    '当前游戏包内的关卡和广告设置将恢复为线上版本。待打包关卡不受影响。','确认丢弃',
+    () => submit('discard','已恢复线上配置。'))
+}
 
 function pageImage(page) {
   if (!cache.has(page)) {
@@ -234,7 +259,7 @@ function pageImage(page) {
       image.onerror = () => { cache.delete(page); reject(Error('图片未加载，请刷新页面重试。')) }
     })
     cache.set(page,pending)
-    image.src = './api/assets/p'+page+'.jpg'
+    image.src = './api/assets/p'+page+(pngPages.has(page) ? '.png' : '.jpg')
   }
   return cache.get(page)
 }
@@ -271,10 +296,10 @@ function overview() {
     const row = el('tr')
     const name = el('td')
     const title = el('div')
-    title.append(el('small','第 '+(i+1)+' 关'),el('strong',map.title))
+    title.append(el('small','第 '+(i+1)+' 关'+(staged(i) ? ' · 待打包' : '')),el('strong',map.title))
     name.append(crop(map.page,map.scene),title)
     row.append(name,el('td',map.items.length+' 件'))
-    for (const key of Object.keys(metrics)) row.append(el('td',format(levels[map.page]?.[key])))
+    for (const key of Object.keys(metrics)) row.append(el('td',staged(i) ? '—' : format(levels[map.page]?.[key])))
     const cell = el('td')
     const button = el('button')
     button.className = 'quiet'
@@ -315,9 +340,12 @@ function chart() {
 window.addEventListener('resize',chart)
 
 function editor() {
-  byId('stage').replaceChildren(...draft.levels.map((map,i) => new Option('第 '+(i+1)+' 关  '+map.title,i)))
+  byId('stage').replaceChildren(...draft.levels.map((_,i) => new Option(stageName(i),i)))
   byId('stage').value = stage
+  byId('staged-note').hidden = !staged(stage)
   byId('title').value = level().title
+  for (const field of timingFields) field.value = level()[field.id] ?? ''
+  showTiming()
   byId('items').replaceChildren(...level().items.map((entry,i) => {
     const button = el('button')
     button.append(crop(entry.iconPage || level().page,entry.icon,entry.iconClip),entry.name)
@@ -336,10 +364,27 @@ function inspector() {
   byId('tip-length').textContent = entry.tip.length+' / 36'
   refreshHit()
 }
-byId('stage').onchange = event => { stage = Number(event.target.value); item = 0; editor() }
+byId('stage').onchange = event => { stage = Number(event.target.value); item = 0; edit(); editor() }
+function invalidTime(map) {
+  return timingFields.find(field => {
+    const n = map[field.id]
+    return !Number.isInteger(n) || n < Number(field.min) || n > Number(field.max)
+  })
+}
+function showTiming() {
+  const time = seconds => Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')
+  const map = level()
+  byId('timing-summary').textContent = invalidTime(map) ? '请检查秒数' :
+    time(map.roundSeconds)+'  ·  加时 '+time(map.extraSeconds)
+}
+for (const field of timingFields) field.oninput = () => {
+  level()[field.id] = field.value === '' ? null : field.valueAsNumber
+  showTiming()
+  edit()
+}
 byId('title').oninput = event => {
   level().title = event.target.value
-  byId('stage').options[stage].text = '第 '+(stage+1)+' 关  '+level().title
+  byId('stage').options[stage].text = stageName(stage)
   edit()
 }
 byId('tip').oninput = event => {
@@ -455,6 +500,15 @@ byId('banner-format').onchange = event => { draft.ads.banner.format = event.targ
 
 function validate() {
   for (const [i,map] of draft.levels.entries()) {
+    const field = invalidTime(map)
+    if (field) {
+      stage = i
+      item = 0
+      navigate('editor')
+      alertUser('第 '+(i+1)+' 关的'+field.labels[0].textContent+'须为 '+field.min+' 至 '+field.max+' 的整数秒',true)
+      field.focus()
+      return false
+    }
     const bad = map.items.findIndex(entry => !entry.tip.trim() || entry.tip.length>36 || hitError(map,entry))
     if (!map.title.trim() || map.title.length>8 || bad>=0) {
       stage = i

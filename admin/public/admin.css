@@ -124,6 +124,7 @@ td small { display: block; font-size: 12px }
 .panels { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); gap: 22px; align-items: start }
 .panels article { min-width: 0 }
 #stage { margin-top: 0; font-size: 14px; color: var(--green); font-weight: 700; width: auto; max-width: 70%; padding: 6px 8px }
+#staged-note { margin-top: 12px; color: #745008; background: #fff3cf; padding: 6px 8px; border-radius: 7px }
 #picture { width: min(100%,490px); display: block; margin: 15px auto; cursor: crosshair; touch-action: none; outline: 1.5px solid var(--ink); border-radius: 6px; background: white }
 .stage p { text-align: center }
 .detail>h3,.detail>.row,.slot label:not(.toggle) { margin-top: 20px }
@@ -135,6 +136,9 @@ td small { display: block; font-size: 12px }
 .coords { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px }
 .coords label { color: var(--faint); font-size: 13px; font-weight: 400 }
 .coords input[type=number] { padding: 8px; min-width: 0 }
+.coords.timing { grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 8px }
+.timing-tip { margin-top: 6px; color: var(--faint); font-size: 12px }
+#timing-summary { color: var(--green); font-size: 13px; font-weight: 600 }
 #undo { padding: 5px 7px; font-size: 13px }
 #ads .panels { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: stretch }
 .toggle { position: relative; cursor: pointer }

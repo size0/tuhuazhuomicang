@@ -5,6 +5,7 @@ module.exports = function createSound(wx) {
   const active = new Set()
   let track = 'home', music = null, win = null, lastMiss = -Infinity
   let ready = false, loading = false, suspended = false, interrupted = false
+  let musicEnabled = true, effectsEnabled = true
   const blocked = () => suspended || interrupted
   const available = typeof wx.createInnerAudioContext === 'function'
 
@@ -22,7 +23,7 @@ module.exports = function createSound(wx) {
   }
 
   function effect(name) {
-    if (!available || blocked()) return
+    if (!available || !effectsEnabled || blocked()) return
     if (name === 'miss') {
       const now = Date.now()
       if (now - lastMiss < 350) return
@@ -56,6 +57,7 @@ module.exports = function createSound(wx) {
       }
       return
     }
+    if (!musicEnabled) return
     if (!ready) {
       if (loading) return
       const load = wx.loadSubpackage || wx.loadSubPackage
@@ -106,8 +108,16 @@ module.exports = function createSound(wx) {
     sync()
   }
   function suspend(value) { suspended = value; sync() }
-  function gesture() {
-    if (ready && (!music || music.paused)) sync()
+  function configure(prefs) {
+    const resume = !musicEnabled && prefs.music
+    musicEnabled = prefs.music
+    effectsEnabled = prefs.effects
+    if (!effectsEnabled) for (const ctx of active) release(ctx)
+    if (!musicEnabled) release(music)
+    if (resume) sync()
   }
-  return { scene, effect, suspend, gesture }
+  function gesture() {
+    if (musicEnabled && ready && (!music || music.paused)) sync()
+  }
+  return { scene, effect, suspend, gesture, configure }
 }

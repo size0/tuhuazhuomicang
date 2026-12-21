@@ -5,8 +5,28 @@ const path = require('node:path')
 const {DatabaseSync} = require('node:sqlite')
 const {createHash,randomBytes,timingSafeEqual,scrypt} = require('node:crypto')
 const derive = require('node:util').promisify(scrypt)
-const {normalize} = require('../minigame/js/catalog')
+const {isDeepStrictEqual} = require('node:util')
+const {normalize,updateLevel} = require('../minigame/js/catalog')
 const levels = require('../minigame/js/levels')
+const staged = [require('./staged/p901.json'),require('./staged/p903.json')]
+const stagedImages = new Set(staged.flatMap(l => [l.page,...l.items.map(i=>i.iconPage)]))
+
+// 待打包地图独立保存。图例和形状来自随服务部署的原稿，编辑框只改变位置与比例。
+function normalizeStaged(raw,base) {
+  const map = updateLevel(raw,base)
+  const [,,width,height] = base.scene
+  map.items.forEach((item,i)=>{
+    const src = base.items[i]
+    if (!src.polygon || isDeepStrictEqual(item.hit,src.hit)) return
+    const [x,y,w,h] = item.hit
+    const [a,b,c,d] = src.hit
+    item.polygon = src.polygon.map(([u,v])=>[
+      (x + (u*width-a)*w/c)/width,
+      (y + (v*height-b)*h/d)/height
+    ])
+  })
+  return map
+}
 
 const base = '/huabao/'
 const initial = normalize({levels,ads:{
@@ -33,11 +53,18 @@ function database(file) {
     CREATE TABLE IF NOT EXISTS daily (
       day TEXT, page INTEGER, event TEXT, total INTEGER, PRIMARY KEY (day,page,event)
     );
+    CREATE TABLE IF NOT EXISTS staged_maps (
+      page INTEGER PRIMARY KEY, data TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS administrator (
       id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL, derived BLOB NOT NULL
     );`)
   db.prepare('INSERT OR IGNORE INTO settings VALUES (1,1,1,?,?,NULL)').run(new Date().toISOString(),JSON.stringify(initial))
   const get = db.prepare('SELECT * FROM settings WHERE id=1')
+  const seed = db.prepare('INSERT OR IGNORE INTO staged_maps(page,data) VALUES(?,?)')
+  const getMap = db.prepare('SELECT data FROM staged_maps WHERE page=?')
+  const saveMap = db.prepare('UPDATE staged_maps SET data=? WHERE page=?')
+  for (const map of staged) seed.run(map.page,JSON.stringify(normalizeStaged(map,map)))
   const hit = db.prepare('INSERT INTO daily VALUES (?,?,?,1) ON CONFLICT(day,page,event) DO UPDATE SET total=total+1')
   const totals = db.prepare('SELECT page,event,sum(total) as n FROM daily GROUP BY page,event')
   const recent = db.prepare('SELECT day,event,sum(total) as n FROM daily WHERE day>=? GROUP BY day,event')
@@ -58,15 +85,35 @@ function database(file) {
   }
   function state() {
     const {version,revision,publishedAt,live,draft} = get.get()
-    return {version,revision,publishedAt,dirty:!!draft,config:JSON.parse(draft||live),stats:stats()}
+    const config = normalize(JSON.parse(draft||live))
+    const packagedCount = config.levels.length
+    for (const map of staged) config.levels.push(normalizeStaged(JSON.parse(getMap.get(map.page).data),map))
+    return {version,revision,publishedAt,dirty:!!draft,config,packagedCount,stats:stats()}
   }
   function write(action,body) {
     if (!Number.isSafeInteger(body.version)) reject(400,'缺少版本号')
     const args = []
     if (action === 'draft') {
-      let config
-      try { config = normalize(body.config) } catch (err) { reject(400,err.message) }
-      args.push(JSON.stringify(config))
+      const maps = body.config?.levels
+      if (!Array.isArray(maps) || maps.length!==levels.length+staged.length) reject(400,'关卡数量已变更，请刷新后重试')
+      let config, pending
+      try {
+        config = normalize({levels:maps.slice(0,levels.length),ads:body.config.ads})
+        pending = staged.map((base,i)=>normalizeStaged(maps[levels.length+i],base))
+      } catch (err) { reject(400,err.message) }
+      db.exec('BEGIN IMMEDIATE')
+      try {
+        const current = get.get()
+        const same = isDeepStrictEqual(config,normalize(JSON.parse(current.draft||current.live)))
+        const draft = same ? current.draft : JSON.stringify(config)
+        if (!statement.draft.run(draft,body.version).changes) reject(409,'版本已更新，请刷新后重试')
+        for (const map of pending) saveMap.run(JSON.stringify(map),map.page)
+        db.exec('COMMIT')
+      } catch (error) {
+        db.exec('ROLLBACK')
+        throw error
+      }
+      return state()
     }
     if (action === 'publish') args.push(new Date().toISOString())
     if (!statement[action].run(...args,body.version).changes) reject(409,'版本已更新或草稿不存在，请刷新后重试')
@@ -74,7 +121,7 @@ function database(file) {
   }
   function published() {
     const {live,revision} = get.get()
-    return {revision,config:JSON.parse(live)}
+    return {revision,config:normalize(JSON.parse(live))}
   }
   const current = db.prepare('SELECT salt,derived FROM administrator WHERE id=1')
   const register = db.prepare('INSERT OR IGNORE INTO administrator VALUES (1,?,?)')
@@ -190,6 +237,10 @@ function createServer({file,hash,origin,setupHash,setupExpires}) {
         return send({ok:true})
       }
       if (method==='GET' && route==='api/state') return send(db.state())
+      const stagedAsset = /^api\/assets\/p([1-9][0-9]{0,2})\.png$/.exec(route)
+      if (method==='GET' && stagedAsset && stagedImages.has(Number(stagedAsset[1]))) {
+        return send(fs.readFileSync(path.join(__dirname,'staged','p'+stagedAsset[1]+'.png')),200,'image/png')
+      }
       const asset = /^api\/assets\/p([0-9]{1,3})\.jpg$/.exec(route)
       if (method==='GET' && asset && artwork.has(Number(asset[1]))) {
         return send(fs.readFileSync(path.join(__dirname,'../minigame/assets','p'+Number(asset[1])+'.jpg')),200,'image/jpeg')

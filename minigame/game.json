@@ -3,6 +3,7 @@
   "showStatusBar": false,
   "openDataContext": "openData",
   "subpackages": [
-    { "name": "music", "root": "music/" }
+    { "name": "music", "root": "music/" },
+    { "name": "tutorial", "root": "tutorial/" }
   ]
 }

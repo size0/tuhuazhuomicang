@@ -5,11 +5,47 @@ const key = 'huabao_friend_v1', perPage = 5
 const ink = '#282b22', green = '#186b54', quiet = '#786f57'
 let rows = [], page = 0, request = 0, timer
 let syncFailed = false, queue = Promise.resolve(), writing = false
-const stages = [6,49,25,5,56]
+let stages = []
 const positive = n => Number.isSafeInteger(n) && n > 0
-const valid = s => s && s.v === 1 && s.total === stages.length &&
+// 新增关卡后，旧包保存的较小关卡总数仍有效。
+const valid = s => s && s.v === 1 && positive(s.total) && s.total <= stages.length &&
   positive(s.count) && s.count <= s.total && positive(s.ms)
 const compare = (a,b) => b.count-a.count || a.ms-b.ms
+// 好友只读汇总。成绩较多时把个人明细分开，确保单个键和值合计不超过 1024 字节。
+const partSize = 25
+const partKey = i => key+'_'+i
+function encodeScore(score) {
+  const value = JSON.stringify(score)
+  if (key.length+value.length <= 1024) return [{key,value}]
+  const {times,...summary} = score
+  const ids = Object.keys(times)
+  const parts = []
+  for (let offset=0;offset<ids.length;offset+=partSize) {
+    const block = {}
+    for (const id of ids.slice(offset,offset+partSize)) block[id] = times[id]
+    parts.push({key:partKey(parts.length),value:JSON.stringify(block)})
+  }
+  return [{key,value:JSON.stringify({...summary,parts:parts.length})},...parts]
+}
+function readParts(score,entries) {
+  if (score.parts === undefined) return true
+  if (score.parts !== Math.ceil(score.count/partSize)) return false
+  const times = {}
+  let ms = 0
+  for (let i=0;i<score.parts;i++) {
+    const part = entries.find(e=>e && e.key===partKey(i))
+    if (!part) return false
+    const block = JSON.parse(part.value)
+    for (const id of Object.keys(block)) {
+      if (!positive(block[id]) || !stages.includes(Number(id)) || times[id]) return false
+      times[id] = block[id]
+      ms += block[id]
+    }
+  }
+  if (Object.keys(times).length !== score.count || ms !== score.ms) return false
+  score.times = times
+  return true
+}
 
 function parse(friend) {
   if (!friend || !Array.isArray(friend.KVDataList)) return null
@@ -64,14 +100,18 @@ function sync(local,id) {
   const stale = () => id !== undefined && id !== request
   queue = queue.then(() => {
     if (stale() || !valid(local) || writing) return false
-    return cloud('getUserCloudStorage',{keyList:[key]}).then(res => {
+    const keyList = [key]
+    if (stages.length>partSize) {
+      for (let i=0;i<Math.ceil(stages.length/partSize);i++) keyList.push(partKey(i))
+    }
+    return cloud('getUserCloudStorage',{keyList}).then(res => {
       if (stale() || !res || !Array.isArray(res.KVDataList)) return false
       const entry = res.KVDataList.find(item => item && item.key === key)
       const old = entry && JSON.parse(entry.value)
-      if (entry && !valid(old)) return false
+      if (entry && (!valid(old) || !readParts(old,res.KVDataList))) return false
       const best = merge(local,old)
       if (!best) return true
-      return cloud('setUserCloudStorage',{KVDataList:[{key,value:JSON.stringify(best)}]}).then(() => true)
+      return cloud('setUserCloudStorage',{KVDataList:encodeScore(best)}).then(() => true)
     })
   }).catch(() => false)
   return queue
@@ -80,6 +120,7 @@ function sync(local,id) {
 function duration(ms) {
   const pad = n => n < 10 ? '0'+n : String(n)
   const sec = Math.floor(ms / 1000)
+  if (sec >= 3600) return pad(Math.floor(sec/3600))+':'+pad(Math.floor(sec/60)%60)+':'+pad(sec%60)
   return pad(Math.floor(sec / 60)) + ':' + pad(sec % 60) + '.' + String(1000+ms%1000).slice(1)
 }
 
@@ -110,8 +151,8 @@ function draw(message,detail) {
     ctx.fillRect(0,0,300,31)
     text('名次',22,16,12,green)
     text('微信好友',47,16,12,green,'left')
-    text('通关',180,16,12,green)
-    text('累计用时',290,16,12,green,'right')
+    text('已通关',171,16,12,green)
+    text('总用时',290,16,12,green,'right')
     const start = page*perPage, pages = Math.ceil(rows.length/perPage)
     rows.slice(start,start+perPage).forEach((r,i) => {
       const y = 54+45*i, rank = start+i+1
@@ -124,9 +165,9 @@ function draw(message,detail) {
         ctx.fill()
       }
       text(String(rank),22,y,13,rank <= 3 ? ink : quiet)
-      text(r.name,47,y,14,ink,'left',108)
-      text(r.count+' 关',180,y,14,green)
-      text(duration(r.ms),290,y,13,ink,'right',83)
+      text(r.name,47,y,14,ink,'left',92)
+      text(r.count+' 关',171,y,14,green)
+      text(duration(r.ms),290,y,13,ink,'right',89)
     })
     if (page > 0) text('‹ 上一页',50,279,13,green)
     if (!syncFailed) text((page+1)+' / '+pages,150,279,13,quiet)
@@ -165,6 +206,11 @@ function load(id) {
 
 wx.onMessage(msg => {
   if (!msg) return
+  if ((msg.type === 'show' || msg.type === 'sync') && msg.key === key && !stages.length) {
+    if (!Array.isArray(msg.stages) || !msg.stages.length || !msg.stages.every(positive) ||
+        new Set(msg.stages).size !== msg.stages.length) return
+    stages = msg.stages.slice()
+  }
   if (msg.type === 'sync' && msg.key === key && msg.score && msg.score.count > 0) {
     sync(msg.score)
     return

@@ -1,5 +1,6 @@
-// 主程序和后台使用同一套规则。只能调整标题、线索和命中位置，保留图例及存档标识。
+// 主程序和后台共用关卡校验，保留图例及存档标识。
 const originals = require('./levels')
+const defaultTiming = {roundSeconds:300,extraSeconds:120,missSeconds:5}
 function check(test, message) {
   if (!test) throw new Error(message)
 }
@@ -19,6 +20,13 @@ function ad(slot,banner) {
 function updateLevel(raw,base) {
   check(raw && raw.page === base.page && Array.isArray(raw.items) && raw.items.length === base.items.length,'关卡或物品数量不匹配')
   const title = label(raw.title,8,'关卡名')
+  const timing = {}
+  for (const [key,name,min] of [['roundSeconds','倒计时',1],['extraSeconds','广告加时',1],['missSeconds','点错扣时',0]]) {
+    const value = raw[key] === undefined ? defaultTiming[key] : raw[key]
+    check(Number.isInteger(value) && value >= min && value <= 3600,
+      title+'的'+name+'须为 '+min+' 至 3600 的整数秒')
+    timing[key] = value
+  }
   const [left,top,width,height] = base.scene
   const items = []
   raw.items.forEach((entry,i) => {
@@ -41,7 +49,7 @@ function updateLevel(raw,base) {
     } else delete item.anchor
     items.push(item)
   })
-  return {...base,title,items}
+  return {...base,title,items,...timing}
 }
 function normalize(config) {
   check(config && Array.isArray(config.levels) && config.levels.length === originals.length && config.ads,'请检查关卡与广告设置')
@@ -49,4 +57,4 @@ function normalize(config) {
   const ads = {banner:ad(config.ads.banner,true),rewarded:ad(config.ads.rewarded,false)}
   return {levels,ads}
 }
-module.exports = {normalize}
+module.exports = {normalize,updateLevel,defaultTiming}
