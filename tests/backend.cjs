@@ -46,21 +46,22 @@ async function run() {
     await start()
     await call('state',null,401)
     await call('assets/p6.jpg',null,401)
-    for (const page of [901,902,903,904]) await call('assets/p'+page+'.png',null,401)
+    for (const page of [901,902,903,904,905,906]) await call('assets/p'+page+'.png',null,401)
     await call('login',{password:'wrong'},401)
     await call('login',{password},403,{origin:'https://example.org'})
     await call('login',{password})
     assert.equal((await asset('p6.jpg','image/jpeg')).readUInt16BE(0),0xffd8)
-    for (const page of [901,902,903,904]) {
+    for (const page of [901,902,903,904,905,906]) {
       const bytes = await asset('p'+page+'.png','image/png')
       assert.equal(bytes.subarray(0,8).toString('hex'),'89504e470d0a1a0a')
-      assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],page%2?[1200,1360]:[880,660])
+      const expected = {905:[1182,1330],906:[384,288]}[page] || (page%2?[1200,1360]:[880,660])
+      assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],expected)
     }
     await call('assets/p901.jpg',null,404)
-    await call('assets/p905.png',null,404)
+    await call('assets/p907.png',null,404)
     const initial = await call('state')
     assert.equal(initial.packagedCount,5)
-    assert.equal(initial.config.levels.length,7)
+    assert.equal(initial.config.levels.length,8)
     const old = await call('config')
     assert.equal(old.config.levels.length,5)
     assert.deepEqual(initial.config.timing,{roundSeconds:300,extraSeconds:120,missSeconds:5})
@@ -84,7 +85,7 @@ async function run() {
       await call('draft',{version:initial.version,config:override},400)
     }
     const staged = initial.config.levels.slice(5)
-    assert.deepEqual(staged.map(l=>[l.page,l.title]),[[901,'乐谱飞啦'],[903,'狮王理发']])
+    assert.deepEqual(staged.map(l=>[l.page,l.title]),[[901,'乐谱飞啦'],[903,'狮王理发'],[905,'洗衣店奇遇']])
     for (const map of staged) {
       assert.equal(map.items.length,12)
       assert.ok(map.items.every(it=>it.iconPage===map.page+1))
@@ -101,7 +102,7 @@ async function run() {
     pinwheel.hit[0] += 5
     pinwheel.anchor[0] += 5
     const pending = await call('draft',{version:initial.version,config:edit})
-    assert.equal(pending.dirty,false)
+    assert.equal(pending.dirty,true)
     assert.ok(pending.version>initial.version)
     assert.equal(pending.config.levels[5].title,edit.levels[5].title)
     assert.deepEqual(pending.config.timing,initial.config.timing)
@@ -116,7 +117,7 @@ async function run() {
       assert.ok(Math.abs((x-u)*1200-5)<0.01 && Math.abs(y-v)<0.00001)
     }
     await call('draft',{version:initial.version,config:initial.config},409)
-    await call('publish',{version:pending.version},409)
+    assert.equal((await call('catalog')).config.levels.length,5)
     assert.deepEqual(await call('config'),old)
     // 重启并重新登录，确认后台编辑独立持久化。
     await close()
@@ -139,7 +140,7 @@ async function run() {
     assert.deepEqual(saved.config.timing,config.timing)
     assert.deepEqual(await call('config'),old)
     await call('publish',{version},409)
-    // 另存待打包地图，不应覆盖已有草稿或被后来的丢弃操作撤销。
+    // 内置地图和网络地图现在共用一份可丢弃草稿。
     config.levels[5].items[0].tip = '留意指向地板的尖角。'
     const mixed = await call('draft',{version:saved.version,config})
     assert.equal(mixed.dirty,true)
@@ -149,12 +150,18 @@ async function run() {
     assert.deepEqual(discarded.config.ads,old.config.ads)
     assert.deepEqual(discarded.config.timing,old.config.timing)
     assert.deepEqual(discarded.config.levels.slice(0,5),initial.config.levels.slice(0,5))
-    assert.deepEqual(discarded.config.levels.slice(5),mixed.config.levels.slice(5))
+    assert.deepEqual(discarded.config.levels.slice(5),initial.config.levels.slice(5))
+    config.order.push(901,903,905)
     const again = await call('draft',{version:discarded.version,config})
     const live = await call('publish',{version:again.version})
     assert.equal(live.dirty,false)
     assert.equal(live.revision,old.revision+1)
     assert.deepEqual(live.config.levels.slice(5),mixed.config.levels.slice(5))
+    const modern = await call('catalog')
+    assert.deepEqual(modern.config.levels.map(m=>m.page),config.order)
+    assert.equal(modern.config.levels[5].title,'乐谱试改')
+    assert.ok(modern.config.levels.every(m=>m.roundSeconds===210 && m.missSeconds===0))
+    await call('event',{event:'start',page:905})
     const published = await call('config')
     assert.equal(published.config.levels.length,5)
     assert.equal(published.config.levels[0].title,'测试关卡')

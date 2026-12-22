@@ -36,13 +36,21 @@ const coords = ['x','y','width','height'].map(byId)
 const timingFields = ['roundSeconds','extraSeconds','missSeconds'].map(byId)
 const picture = byId('picture')
 const cache = new Map()
-const pngPages = new Set()
+const artByPage = new Map()
 let state, draft, changed = false, busy = false, drawing
 let view = 'overview', metric = 'start', stage = 0, item = 0
 const level = () => draft.levels[stage]
 const target = () => level().items[item]
-const staged = i => i >= (state.packagedCount ?? draft.levels.length)
-const stageName = i => '第 '+(i+1)+' 关  '+draft.levels[i].title+(staged(i) ? ' · 待打包' : '')
+function ordered() {
+  const indices = new Map(draft.levels.map((m,i)=>[m.page,i]))
+  const active = new Set(draft.order)
+  return [...draft.order.map(p=>indices.get(p)),...draft.levels.map((m,i)=>i).filter(i=>!active.has(draft.levels[i].page))]
+}
+function stageName(i) {
+  const m = draft.levels[i], pos = draft.order.indexOf(m.page), live = state.active.indexOf(m.page)
+  const status = pos<0 ? (live<0?'已下架':'待下架') : pos!==live || state.modified?.includes(m.page) ? '草稿' : '已发布'
+  return (pos<0?'':'第 '+(pos+1)+' 关  ')+m.title+' · '+status
+}
 const format = n => Number(n || 0).toLocaleString('zh-CN')
 const clamp = (n,min,max) => Math.min(max,Math.max(min,n))
 
@@ -91,22 +99,18 @@ function updateToolbar() {
   changed = JSON.stringify(draft) !== JSON.stringify(state.config)
   const pending = changed || state.dirty
   const editing = view !== 'overview' || pending
-  const staging = view === 'editor' && staged(stage) && !pending
-  byId('status').textContent = changed ? '修改未保存' : staging ? '待打包' : state.dirty ? '草稿待发布' : '已发布'
-  byId('status').classList.toggle('pending',pending || staging)
+  byId('status').textContent = changed ? '修改未保存' : state.dirty ? '草稿待发布' : '已发布'
+  byId('status').classList.toggle('pending',pending)
   const date = state.publishedAt ? new Date(state.publishedAt).toLocaleString('zh-CN',{hour12:false}) : ''
   byId('revision').textContent = '线上配置 v'+state.revision+(date?'  ·  '+date+' 发布':'')
   byId('refresh').hidden = view !== 'overview' || pending
   for (const id of ['save','discard','publish']) byId(id).hidden = !editing
-  byId('save').textContent = stagedChanges() ? '保存修改' : '保存草稿'
   byId('discard').textContent = changed ? '放弃修改' : '丢弃草稿'
   byId('save').disabled = !changed
   byId('discard').disabled = !pending
   byId('publish').disabled = changed || !state.dirty
 }
-function stagedChanges() {
-  return draft.levels.some((map,i) => staged(i) && JSON.stringify(map)!==JSON.stringify(state.config.levels[i]))
-}
+
 function edit() {
   alertUser()
   updateToolbar()
@@ -116,12 +120,13 @@ function restore(value) {
   draft = JSON.parse(JSON.stringify(state.config))
   if (!level()) stage = item = 0
   if (!target()) item = 0
-  pngPages.clear()
-  draft.levels.forEach((map,i) => {
-    if (!staged(i)) return
-    pngPages.add(map.page)
-    for (const entry of map.items) if (entry.iconPage) pngPages.add(entry.iconPage)
-  })
+  artByPage.clear()
+  cache.clear()
+  for (const map of draft.levels) {
+    if (!map.art) continue
+    artByPage.set(map.page,map.art.board)
+    artByPage.set(map.page+1,map.art.icons)
+  }
   byId('login').hidden = true
   byId('workspace').hidden = false
 }
@@ -225,13 +230,11 @@ window.addEventListener('beforeunload',event => {
 function submit(action,feedback) {
   run(async () => {
     const payload = {version:state.version}
-    const savedStaged = action === 'draft' && stagedChanges()
     if (action === 'draft') payload.config = draft
     restore(await api(action,action === 'draft'?'PUT':'POST',payload))
     navigate(view)
     if (action === 'draft') {
-      feedback = savedStaged ? '待打包关卡已保存到后台，需随新版游戏包上线。' : '修改已保存。'
-      if (state.dirty) feedback += '当前游戏包的配置草稿待发布。'
+      feedback = state.dirty ? '草稿已保存，点击「发布到小游戏」后生效。' : '与线上一致。'
     }
     alertUser(feedback)
   })
@@ -240,14 +243,14 @@ byId('save').onclick = () => {
   if (validate()) submit('draft')
 }
 byId('publish').onclick = () => confirmAction('发布到小游戏？',
-  '发布全局时间、当前游戏包内的关卡和广告配置。待打包关卡仍保留在后台。此操作不会上传微信代码版本。','确认发布',
+  '发布当前草稿中的 '+draft.order.length+' 个上架关卡、顺序、时间和广告配置。玩家下次刷新首页时获取。','确认发布',
   () => submit('publish','配置已发布。'))
 byId('discard').onclick = () => {
   if (changed) return confirmAction('放弃未保存的修改？',
     '所有关卡和广告设置将恢复到上次保存的状态。已保存的草稿会保留。','确认放弃',
     () => { restore(state); navigate(view) })
   confirmAction('丢弃已保存的草稿？',
-    '当前游戏包内的关卡和广告设置将恢复为线上版本。待打包关卡不受影响。','确认丢弃',
+    '本次草稿中的新地图和修改将全部撤销，恢复为线上版本。','确认丢弃',
     () => submit('discard','已恢复线上配置。'))
 }
 
@@ -259,7 +262,7 @@ function pageImage(page) {
       image.onerror = () => { cache.delete(page); reject(Error('图片未加载，请刷新页面重试。')) }
     })
     cache.set(page,pending)
-    image.src = './api/assets/p'+page+(pngPages.has(page) ? '.png' : '.jpg')
+    image.src = artByPage.has(page) ? './api/art/'+artByPage.get(page)+'.png' : './api/assets/p'+page+'.jpg'
   }
   return cache.get(page)
 }
@@ -292,18 +295,19 @@ function overview() {
     return button
   }))
   chart()
-  byId('rows').replaceChildren(...draft.levels.map((map,i) => {
+  byId('rows').replaceChildren(...ordered().map(i => {
+    const map = draft.levels[i]
     const row = el('tr')
     const name = el('td')
     const title = el('div')
-    title.append(el('small','第 '+(i+1)+' 关'+(staged(i) ? ' · 待打包' : '')),el('strong',map.title))
+    title.append(el('small',stageName(i).replace(map.title,'')),el('strong',map.title))
     name.append(crop(map.page,map.scene),title)
     row.append(name,el('td',map.items.length+' 件'))
-    for (const key of Object.keys(metrics)) row.append(el('td',staged(i) ? '—' : format(levels[map.page]?.[key])))
+    for (const key of Object.keys(metrics)) row.append(el('td',format(levels[map.page]?.[key])))
     const cell = el('td')
     const button = el('button')
     button.className = 'quiet'
-    button.setAttribute('aria-label','编辑第 '+(i+1)+' 关')
+    button.setAttribute('aria-label','编辑'+map.title)
     button.append(icon('pencil'),'编辑')
     button.onclick = () => { stage = i; item = 0; navigate('editor') }
     cell.append(button)
@@ -340,9 +344,16 @@ function chart() {
 window.addEventListener('resize',chart)
 
 function editor() {
-  byId('stage').replaceChildren(...draft.levels.map((_,i) => new Option(stageName(i),i)))
+  byId('stage').replaceChildren(...ordered().map(i => new Option(stageName(i),i)))
   byId('stage').value = stage
-  byId('staged-note').hidden = !staged(stage)
+  byId('import-panel').hidden = true
+  const pos = draft.order.indexOf(level().page)
+  byId('move-up').disabled = pos<1
+  byId('move-down').disabled = pos<0 || pos===draft.order.length-1
+  byId('visibility').textContent = pos<0 ? '上架' : '下架'
+  byId('visibility').disabled = pos>=0 && draft.order.length===1
+  byId('replace-map').hidden = !level().art
+  byId('map-status').textContent = (level().art?'网络地图':'内置地图')+' · '+draft.order.length+' 关上架 · 保存草稿并发布后生效'
   byId('title').value = level().title
   for (const field of timingFields) field.value = draft.timing[field.id] ?? ''
   showTiming()
@@ -384,7 +395,7 @@ for (const field of timingFields) field.oninput = () => {
 }
 byId('title').oninput = event => {
   level().title = event.target.value
-  byId('stage').options[stage].text = stageName(stage)
+  byId('stage').selectedOptions[0].text = stageName(stage)
   edit()
 }
 byId('tip').oninput = event => {
@@ -513,7 +524,7 @@ function validate() {
       item = Math.max(0,bad)
       navigate('editor')
       const why = bad<0 ? '标题须为 1 至 8 字。' : hitError(map,target()) || '文字提示须为 1 至 36 字。'
-      alertUser('第 '+(i+1)+' 关'+(bad<0?'':'「'+target().name+'」')+'需要修改，'+why,true)
+      alertUser(map.title+(bad<0?'':'「'+target().name+'」')+'需要修改，'+why,true)
       return false
     }
   }
@@ -538,3 +549,115 @@ run(async () => {
     alertUser()
   }
 })
+
+function moveStage(delta) {
+  const i = draft.order.indexOf(level().page)
+  if (i<0 || i+delta<0 || i+delta>=draft.order.length) return
+  draft.order.splice(i,1)
+  draft.order.splice(i+delta,0,level().page)
+  edit()
+  editor()
+}
+byId('move-up').onclick = ()=>moveStage(-1)
+byId('move-down').onclick = ()=>moveStage(1)
+byId('visibility').onclick = ()=>{
+  const i = draft.order.indexOf(level().page)
+  if (i<0) draft.order.push(level().page)
+  else if (draft.order.length>1) draft.order.splice(i,1)
+  edit()
+  editor()
+}
+let replacePage
+function chooseMap(replace) {
+  if (changed) return alertUser('请先保存当前修改，再上传地图。',true)
+  replacePage = replace ? level().page : null
+  byId('import-label').textContent = replace ? '替换《'+level().title+'》并保留原进度' : '添加到草稿末尾'
+  byId('import-panel').hidden = false
+}
+byId('add-map').onclick = ()=>chooseMap(false)
+byId('replace-map').onclick = ()=>chooseMap(true)
+byId('import-cancel').onclick = ()=>{ byId('import-panel').hidden = true }
+function read64(file) {
+  return new Promise((resolve,reject)=>{
+    const reader = new FileReader()
+    reader.onload = ()=>resolve(reader.result.split(',')[1])
+    reader.onerror = ()=>reject(Error('读取图片失败'))
+    reader.readAsDataURL(file)
+  })
+}
+function decodeImage(file) {
+  return new Promise((resolve,reject)=>{
+    const image = new Image()
+    const url = URL.createObjectURL(file)
+    image.onload = ()=>{ URL.revokeObjectURL(url); resolve(image) }
+    image.onerror = ()=>{ URL.revokeObjectURL(url); reject(Error('请检查原画或图例是否完整')) }
+    image.src = url
+  })
+}
+async function mapPackage(files) {
+  const pick = name=>files.find(f=>f.name===name || f.webkitRelativePath?.endsWith('/'+name))
+  const json = pick('level.json') || files.find(f=>/\.json$/i.test(f.name))
+  if (!json || json.size>512*1024) throw Error('请选择含关卡数据的 JSON 文件')
+  let map
+  try { map = JSON.parse((await json.text()).replace(/^\uFEFF/,'')) } catch (_) { throw Error('关卡 JSON 格式错误') }
+  if (!Array.isArray(map.items) || map.items.length!==12) throw Error('每张地图需要 12 件藏物')
+  const scene = map.scene || [0,0,map.width,map.height]
+  const png = files.filter(f=>/\.png$/i.test(f.name))
+  const board = (map.player && pick(map.player)) || pick('玩家图.png') || pick('p'+map.page+'.png') || pick('board.png') ||
+    (png.length===2 ? png.find(f=>!/(图例|icons)/i.test(f.name)) : null)
+  if (!board || board.size>5*1024*1024) throw Error('请选择玩家图.png，最大 5 MB')
+  const atlas = pick('p'+(map.page+1)+'.png') || pick('图例.png') || pick('icons.png') || (png.length===2 && png.find(f=>f!==board))
+  const useAtlas = atlas && map.items.every(it=>Array.isArray(it.icon))
+  const canvas = el('canvas')
+  canvas.width = 768
+  canvas.height = 576
+  const ctx = canvas.getContext('2d')
+  const items = []
+  for (const [i,it] of map.items.entries()) {
+    let polygon = it.polygon
+    if (polygon && polygon.some(([x,y])=>x>1 || y>1)) polygon = polygon.map(([x,y])=>[x/scene[2],y/scene[3]])
+    let hit = it.hit
+    if (!hit && polygon) {
+      const xs = polygon.map(p=>p[0]*scene[2]), ys = polygon.map(p=>p[1]*scene[3])
+      hit = [Math.min(...xs),Math.min(...ys),Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys)]
+    }
+    if (!Array.isArray(hit)) throw Error(it.name+' 缺少坐标')
+    hit = hit.map(Math.round)
+    const anchor = it.anchor || it.hint || [hit[0]+hit[2]/2,hit[1]+hit[3]/2]
+    let icon = it.icon
+    if (!useAtlas) {
+      const source = typeof icon==='string' && icon.trim().startsWith('<svg') ? new Blob([icon],{type:'image/svg+xml'}) :
+        (typeof icon==='string' && pick(icon)) || pick('图例/'+(i+1)+'.svg') || pick((i+1)+'.png')
+      if (!source || source.size>1024*1024) throw Error('缺少「'+it.name+'」图例，请选择整关文件夹或带坐标的图集')
+      const img = await decodeImage(source)
+      const x = i%4*192, y = Math.floor(i/4)*192
+      const scale = 184/Math.max(img.naturalWidth,img.naturalHeight)
+      const w = img.naturalWidth*scale,h = img.naturalHeight*scale
+      ctx.drawImage(img,x+(192-w)/2,y+(192-h)/2,w,h)
+      icon = [x,y,192,192]
+    }
+    items.push({name:it.name,hit,anchor,polygon,icon,tip:it.tip||'试着换个角度看看轮廓。'})
+  }
+  if (useAtlas && atlas.size>5*1024*1024) throw Error('图集最大 5 MB')
+  return {level:{title:map.title,scene,items},board:await read64(board),
+    icons:useAtlas ? await read64(atlas) : canvas.toDataURL().split(',')[1]}
+}
+for (const mode of ['folder','file']) {
+  const input = byId(mode==='folder'?'map-folder':'map-files')
+  byId(mode+'-select').onclick = ()=>input.click()
+  input.onchange = ()=>{
+    const files = Array.from(input.files)
+    input.value = ''
+    if (!files.length || changed) return alertUser('请先保存当前修改，再选择文件。',true)
+    run(async()=>{
+      alertUser('正在校验关卡并上传图片…')
+      const data = await mapPackage(files)
+      const saved = await api('import','POST',{...data,replace:replacePage,version:state.version})
+      stage = replacePage ? saved.config.levels.findIndex(m=>m.page===replacePage) : saved.config.levels.length-1
+      item = 0
+      restore(saved)
+      navigate('editor')
+      alertUser('地图已存入草稿。核对原画与 12 件藏物后，点击「发布到小游戏」。')
+    })
+  }
+}

@@ -164,8 +164,7 @@ async function testSync() {
   assert.ok(texts.includes('成绩未同步') && texts.includes('甲'))
   // 上线更多地图以后，旧版成绩仍可合并，合计超过一小时的用时也能完整显示。
   stages = [...stages,...Array.from({length:106},(_,i)=>101+i)]
-  delete require.cache[require.resolve('../minigame/openData/index.js')]
-  require('../minigame/openData/index.js')
+  // 不重启开放数据域，模拟同一会话收到新增地图。
   remote = score({6:700})
   wx.setUserCloudStorage = opts => {
     remote = JSON.parse(opts.KVDataList[0].value)

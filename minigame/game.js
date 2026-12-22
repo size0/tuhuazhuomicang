@@ -6,6 +6,8 @@ const paint = require('./js/paint')
 const sound = require('./js/sound')(wx)
 const ranking = require('./js/ranking')
 const friends = ranking.create(wx,render)
+const mapCache = require('./js/map-cache')(wx)
+let rankLevels = levels, resumePage
 const createReward = require('./js/reward')
 const {rewardedVideoAdUnitId} = require('./js/settings')
 let ads = createReward(wx,rewardedVideoAdUnitId)
@@ -34,8 +36,14 @@ function updateBanner() {
 }
 function applyPending() {
   if (!pendingConfig) return
+  const wanted = resumePage || (state.progress[state.level.page] ? state.level.page : null)
   levels = pendingConfig.levels
-  state.level = levels[state.index]
+  resumePage = null
+  rankLevels = pendingConfig.stages ? pendingConfig.stages.map(page=>({page})) : levels
+  friends.setStages(rankLevels.map(m=>m.page))
+  const pos = levels.findIndex(m=>m.page===wanted)
+  restore(Math.max(0,pos))
+  if (complete() && nextIndex()>=0) restore(nextIndex())
   const {rewarded,banner} = pendingConfig.ads
   ads = createReward(wx,rewarded.enabled ? rewarded.id : '')
   state.videoAvailable = ads.available
@@ -112,7 +120,7 @@ function save() {
       limitMs:state.limitMs,credits:state.credits,untimed:state.untimed }
   }
   if (!storageReadable) return
-  try { wx.setStorageSync(storageKey, { index:state.index, progress:state.progress, trained:state.trained, prefs:state.prefs }) }
+  try { wx.setStorageSync(storageKey, { index:state.index, page:resumePage || levels[state.index].page, progress:state.progress, trained:state.trained, prefs:state.prefs }) }
   catch (err) { console.warn('本次进度暂时只保留在内存', err) }
 }
 function restore(index, reset = false) {
@@ -132,7 +140,11 @@ function restore(index, reset = false) {
   Object.assign(state, {index,level,found,view,elapsed,limitMs,credits,untimed,modal:'',ready:false,error:false,fx:null,clue:null})
 }
 function open(index,reset=false) {
+  const wanted = levels[index].page
+  resumePage = null
   applyPending()
+  const next = levels.findIndex(m=>m.page===wanted)
+  index = next<0 ? state.index : next
   const id = ++loadId
   state.screen = 'play'
   sound.scene('search')
@@ -142,6 +154,10 @@ function open(index,reset=false) {
   input = null
   save()
   render()
+  if (level.art) {
+    mapCache.pages(level).then(pages=>loadPages(id,pages)).catch(()=>imageFailed(id))
+    return
+  }
   const pages = [level.page]
   for (const item of level.items) {
     if (item.iconPage && pages.indexOf(item.iconPage) < 0) pages.push(item.iconPage)
@@ -157,7 +173,7 @@ function imageFailed(id) {
 function loadPages(id,pages) {
   if (id !== loadId) return
   let pending = pages.length
-  pages.forEach(([page,src]) => {
+  pages.forEach(([page,src,key]) => {
     const image = wx.createImage()
     image.onload = () => {
       if (loadId !== id) return
@@ -167,10 +183,16 @@ function loadPages(id,pages) {
         state.ready = true
         clock()
         render()
-        if (state.screen === 'play' && !complete()) remote.record('start',state.level.page)
+        if (state.screen === 'play') {
+          if (!complete()) remote.record('start',state.level.page)
+          mapCache.prefetch(state.level,levels[state.index+1])
+        }
       }
     }
-    image.onerror = () => imageFailed(id)
+    image.onerror = () => {
+      if (key) mapCache.remove(key)
+      imageFailed(id)
+    }
     image.src = src
   })
 }
@@ -235,6 +257,7 @@ function home() {
   render()
 }
 function resume() {
+  applyPending()
   if (!complete()) return open(state.index)
   const index = nextIndex()
   if (index >= 0) return open(index)
@@ -244,7 +267,7 @@ function resume() {
 }
 function showRank(settings) {
   state.modal = 'rank'
-  friends.show(ranking.score(levels,state.progress),layout().sheet.list,screen.pixelRatio,settings)
+  friends.show(ranking.score(rankLevels,state.progress),layout().sheet.list,screen.pixelRatio,settings)
 }
 async function watch() {
   const extend = state.modal === 'timeout'
@@ -301,7 +324,7 @@ function doAction(id) {
   if (action === 'home' || (action === 'close' && state.modal === 'timeout')) return home()
   if (action === 'rank' || action === 'access') return showRank(action === 'access' && state.rank.status === 'denied')
   if (action === 'more' || action === 'prev') return friends.flip(action === 'more' ? 'next':'prev')
-  if (action === 'close' && state.modal === 'rank') friends.hide()
+  if (action === 'close' && state.modal === 'rank') { friends.hide(); applyPending() }
   if (action === 'settings') { state.modal='settings'; return render() }
   if (state.modal === 'settings' && Object.prototype.hasOwnProperty.call(state.prefs,action)) {
     state.prefs[action] = !state.prefs[action]
@@ -406,7 +429,7 @@ function tap(p,startedOnAd) {
       if (!state.untimed) {
         const ms = Math.max(1,state.elapsed)
         progress.bestMs = Math.min(progress.bestMs || ms,ms)
-        friends.sync(ranking.score(levels,state.progress))
+        friends.sync(ranking.score(rankLevels,state.progress))
       }
       state.modal = 'win'
       state.view = geom.view()
@@ -481,9 +504,10 @@ sound.configure(state.prefs)
 resize()
 restore(previous && Number.isInteger(previous.index) && levels[previous.index] ? previous.index : 0)
 if (complete() && nextIndex() >= 0) restore(nextIndex())
+if (previous) resumePage = Number.isSafeInteger(previous.page) ? previous.page : state.level.page
 remote = require('./js/remote')(wx,config => {
   pendingConfig = config
-  if (state.screen === 'home') { applyPending(); render() }
+  if (state.screen === 'home' && state.modal!=='rank') { applyPending(); render() }
 })
 loadAvatar()
 render()

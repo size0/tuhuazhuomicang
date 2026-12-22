@@ -124,7 +124,14 @@ td small { display: block; font-size: 12px }
 .panels { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr); gap: 22px; align-items: start }
 .panels article { min-width: 0 }
 #stage { margin-top: 0; font-size: 14px; color: var(--green); font-weight: 700; width: auto; max-width: 70%; padding: 6px 8px }
-#staged-note { margin-top: 12px; color: #745008; background: #fff3cf; padding: 6px 8px; border-radius: 7px }
+.map-actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:12px }
+.map-actions button { font-size:13px; padding:6px 10px; border:1px solid var(--line); border-radius:8px }
+.map-actions button:hover:not(:disabled) { border-color:var(--green) }
+#add-map { margin-left:auto; color:white; background:var(--green) }
+#map-status { color:var(--green); font-size:13px; margin-top:10px }
+#import-panel { background:#fff3cf; margin-top:12px; padding:14px; border-radius:10px }
+#import-panel button { background:white }
+#stage { min-width:0 }
 #picture { width: min(100%,490px); display: block; margin: 15px auto; cursor: crosshair; touch-action: none; outline: 1.5px solid var(--ink); border-radius: 6px; background: white }
 .stage p { text-align: center }
 .detail>h3,.detail>.row,.slot label:not(.toggle) { margin-top: 20px }

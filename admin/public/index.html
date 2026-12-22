@@ -113,7 +113,24 @@
         <div class="panels">
           <article class="paper stage">
             <div class="row"><h2>原画校准</h2><select id="stage" aria-label="选择编辑的关卡"></select></div>
-            <p id="staged-note" hidden>本关仅保存在后台，需随新版游戏包上线。</p>
+            <div class="map-actions">
+              <button id="move-up">上移</button><button id="move-down">下移</button>
+              <button id="visibility"></button>
+              <button id="replace-map">替换地图</button>
+              <button id="add-map" class="primary">＋ 上传新关</button>
+            </div>
+            <p id="map-status"></p>
+            <div id="import-panel" hidden>
+              <strong id="import-label"></strong>
+              <p>选择一关的文件夹，包含 level.json、玩家图.png 和图例文件。也可以多选关卡 JSON、原画与图例图集。只上传关卡数据及两张 PNG。</p>
+              <div class="map-actions">
+                <button id="folder-select">选择文件夹</button>
+                <button id="file-select">选择多个文件</button>
+                <button id="import-cancel">取消</button>
+              </div>
+              <input type="file" id="map-folder" webkitdirectory multiple hidden>
+              <input type="file" id="map-files" multiple accept=".png,.svg,.json" hidden>
+            </div>
             <canvas id="picture" aria-label="关卡原画与当前藏物命中区域"></canvas>
             <p>点击原画移动命中框，按住拖动可重画。红圈标示所选藏物。</p>
           </article>

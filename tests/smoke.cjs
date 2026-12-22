@@ -36,7 +36,7 @@ function boot(width, height, top, bottom, options = {}) {
     createImage: () => ({
       width: 1290, height: 1612,
       set src(file) {
-        assert.ok(fs.existsSync(path.join(root, file)), 'Missing image ' + file)
+        assert.ok(options.disk?.has(file) || fs.existsSync(path.join(root, file)), 'Missing image ' + file)
         if (options.queue) options.queue.push(this.onload)
         else this.onload()
       }
@@ -54,6 +54,15 @@ function boot(width, height, top, bottom, options = {}) {
     wx.createRewardedVideoAd = () => options.ad
   }
   if (options.requests) wx.request = request => options.requests.push(request)
+  if (options.disk) {
+    const disk = options.disk
+    wx.env = {USER_DATA_PATH:'local'}
+    wx.getFileSystemManager = ()=>({
+      accessSync(path){ if (!disk.has(path)) throw Error('miss') },mkdirSync(){},
+      writeFileSync(path,bytes){ disk.set(path,bytes) },unlinkSync(path){ disk.delete(path) },
+      readdirSync(){ return [] }
+    })
+  }
   if (options.createCustomAd) wx.createCustomAd = options.createCustomAd
   if (options.audio) Object.assign(wx, options.audio.api)
   if (options.vibrate) wx.vibrateShort = options.vibrate
@@ -727,7 +736,7 @@ async function remoteAndBanner() {
   const game = boot(...screen,{storage,requests,createCustomAd})
   const request = requests.shift()
   assert.equal(request.method,'GET')
-  assert.match(request.url,/\/api\/config$/)
+  assert.match(request.url,/\/api\/catalog$/)
   const levels = structuredClone(require('../minigame/js/levels'))
   const config = { levels, ads:{
     banner:{enabled:true,id:'adunit-testonly',format:'custom'},
@@ -773,7 +782,72 @@ async function remoteAndBanner() {
   console.log('Remote config, in-level isolation, offline cache and banner layout across dialogs passed')
 }
 
+async function onlineMaps() {
+  const {prepare} = require('../admin/art.cjs')
+  const builtin = require('../minigame/js/levels')
+  const file = p=>fs.readFileSync(path.join(__dirname,'../admin/staged/p'+p+'.png'))
+  const maps = [901,903,905].map(p=>prepare(require('../admin/staged/p'+p+'.json'),p,file(p),file(p+1)))
+  const levels = [...builtin,...maps]
+  const ads = {banner:{enabled:false,id:'',format:'custom'},rewarded:{enabled:false,id:''}}
+  const config = {levels,ads,schema:2,stages:levels.map(m=>m.page)}
+  const progress = Object.fromEntries(builtin.map(m=>[m.page,{names:m.items.map(it=>it.name),bestMs:12000}]))
+  const storage = new Map([['huabao.find.v1',{index:4,trained:true,progress}]])
+  const disk = new Map(),requests = []
+  const screen = [390,844,47,34]
+  const game = boot(...screen,{storage,disk,requests})
+  const send = (g,revision,levels)=> {
+    const q = requests.shift()
+    assert.match(q.url,/api\/catalog$/)
+    q.success({statusCode:200,data:{revision,config:{...config,levels}}})
+    q.complete()
+  }
+  send(game,2,levels)
+  assert.equal(game.state.level.page,901)
+  game.press('start')
+  const fetchPages = async page=>{
+    const downloads = requests.splice(0).filter(r=>r.responseType==='arraybuffer')
+    assert.equal(downloads.length,2)
+    downloads.forEach((r,i)=>{
+      assert.match(r.url,/api\/art\/[a-f0-9]{64}\.png$/)
+      r.success({statusCode:200,data:Uint8Array.from(file(page+i)).buffer})
+    })
+    await new Promise(resolve=>setImmediate(resolve))
+  }
+  await fetchPages(901)
+  for (const [i,m] of maps.entries()) {
+    assert.equal(game.state.level.page,m.page)
+    assert.equal(game.state.ready,true)
+    if (i<2) await fetchPages(m.page+2)
+    for (let j=0;j<12;j++) {
+      pickPractice(game,j)
+      assert.ok(game.state.found.includes(j),m.title+' '+m.items[j].name)
+    }
+    assert.equal(game.state.modal,'win')
+    if (i<2) {game.press('next'); await new Promise(resolve=>setImmediate(resolve))}
+  }
+  assert.equal(disk.size,6)
+  const offline = boot(...screen,{storage,disk})
+  assert.equal(offline.state.level.page,905)
+  assert.equal(offline.state.found.length,12)
+  const reordered = boot(...screen,{storage,disk,requests:[]})
+  reordered.press('start')
+  reordered.press('home')
+  const saved = storage.get('huabao.find.v1')
+  saved.page = 903
+  storage.set('huabao.find.v1',saved)
+  requests.length = 0
+  const resumed = boot(...screen,{storage,disk,requests})
+  send(resumed,3,[maps[1],maps[0],...builtin])
+  assert.equal(resumed.state.level.page,903)
+  assert.equal(resumed.state.index,0)
+  resumed.press('start')
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(resumed.state.ready,true)
+  assert.equal(requests.filter(r=>r.responseType).length,0)
+  console.log('8 maps, 36 remote targets, prefetch, offline cache and stable progress passed')
+}
 async function main() {
+  await onlineMaps()
   await countdown()
   await levelTiming()
   practiceLoading()

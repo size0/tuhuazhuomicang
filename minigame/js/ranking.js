@@ -23,7 +23,7 @@ function api(wx, name, data = {}) {
 }
 // 主域仅能绘出共享画布，好友资料及名次留在开放数据域。
 function create(wx, refresh) {
-  const stages = require('./levels').map(level=>level.page)
+  let stages = require('./levels').map(level=>level.page)
   const result = { status:'idle', canvas:null }
   const joined = 'huabao.friends.optIn.v1'
   let context, generation = 0, timer, optedIn = false
@@ -96,6 +96,6 @@ function create(wx, refresh) {
   function flip(type) {
     if (context && result.status === 'list') context.postMessage({type})
   }
-  return { result, show, hide, flip, sync }
+  return { result, show, hide, flip, sync, setStages(ids) { stages = ids.slice() } }
 }
 module.exports = { score, duration, create }

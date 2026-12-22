@@ -7,9 +7,13 @@ const {createHash,randomBytes,timingSafeEqual,scrypt} = require('node:crypto')
 const derive = require('node:util').promisify(scrypt)
 const {isDeepStrictEqual} = require('node:util')
 const {normalize,updateLevel,defaultTiming} = require('../minigame/js/catalog')
+const art = require('./art.cjs')
 const levels = require('../minigame/js/levels')
-const staged = [require('./staged/p901.json'),require('./staged/p903.json')]
+const staged = [require('./staged/p901.json'),require('./staged/p903.json'),require('./staged/p905.json')]
+const readSeed = page=>fs.readFileSync(path.join(__dirname,'staged','p'+page+'.png'))
+const seedMaps = staged.map(m=>mapOnly(art.prepare(m,m.page,readSeed(m.page),readSeed(m.page+1))))
 const stagedImages = new Set(staged.flatMap(l => [l.page,...l.items.map(i=>i.iconPage)]))
+const originalFiles = new Map(seedMaps.flatMap(m=>[[m.art.board,m.page],[m.art.icons,m.page+1]]))
 
 // 草稿和已发布配置只存一份全局时间。旧配置沿用第一关的时间或默认值。
 const timingKeys = Object.keys(defaultTiming)
@@ -27,7 +31,7 @@ function settings(raw) {
   return {levels:checked.levels.map(mapOnly),ads:checked.ads,timing}
 }
 
-// 待打包地图独立保存。图例和形状来自随服务部署的原稿，编辑框只改变位置与比例。
+// 网络地图按稳定编号保存。图例和形状来自随服务部署的原稿，编辑框只改变位置与比例。
 function normalizeStaged(raw,base) {
   const map = updateLevel(raw,base)
   const [,,width,height] = base.scene
@@ -57,7 +61,7 @@ function reject(status,message) { throw Object.assign(new Error(message),{status
 const digest = value => createHash('sha256').update(value).digest()
 const passwordKey = (password,salt) => derive(password,salt,32,{N:32768,r:8,p:3,maxmem:64*1024*1024})
 
-function database(file) {
+function database(file,storage) {
   const db = new DatabaseSync(file)
   db.exec(`
     PRAGMA journal_mode = WAL;
@@ -79,7 +83,7 @@ function database(file) {
   const get = db.prepare('SELECT * FROM settings WHERE id=1')
   const seed = db.prepare('INSERT OR IGNORE INTO staged_maps(page,data) VALUES(?,?)')
   const getMap = db.prepare('SELECT data FROM staged_maps WHERE page=?')
-  const saveMap = db.prepare('UPDATE staged_maps SET data=? WHERE page=?')
+
   for (const map of staged) seed.run(map.page,JSON.stringify(normalizeStaged(map,map)))
   const hit = db.prepare('INSERT INTO daily VALUES (?,?,?,1) ON CONFLICT(day,page,event) DO UPDATE SET total=total+1')
   const totals = db.prepare('SELECT page,event,sum(total) as n FROM daily GROUP BY page,event')
@@ -87,67 +91,133 @@ function database(file) {
   const statement = {
     draft:db.prepare('UPDATE settings SET version=version+1,draft=? WHERE version=? AND id=1'),
     discard:db.prepare('UPDATE settings SET version=version+1,draft=NULL WHERE version=? AND id=1'),
-    publish:db.prepare('UPDATE settings SET version=version+1,revision=revision+1,publishedAt=?,live=draft,draft=NULL WHERE version=? AND id=1 AND draft IS NOT NULL')
+    publish:db.prepare('UPDATE settings SET version=version+1,revision=revision+1,publishedAt=?,live=?,draft=NULL WHERE version=? AND id=1 AND draft IS NOT NULL')
   }
   function stats() {
     const days = Array.from({length:7},(_,i)=>({date:dateKey(Date.now()-(6-i)*86400000),...empty()}))
     const levels = Object.fromEntries([...pages].map(p=>[p,empty()]))
-    for (const row of totals.all()) levels[row.page][row.event] = row.n
+    for (const row of totals.all()) {
+      if (!levels[row.page]) levels[row.page] = empty()
+      levels[row.page][row.event] = row.n
+    }
     for (const row of recent.all(days[0].date)) {
       const day = days.find(d=>d.date===row.day)
       if (day) day[row.event] = row.n
     }
     return {days,levels}
   }
+  const defaults = levels.map(m=>m.page)
+  function expand(raw) {
+    const config = settings(raw)
+    const extra = raw.extra || seedMaps.map(map=>normalizeStaged(JSON.parse(getMap.get(map.page).data),map))
+    return {...config,levels:config.levels.concat(extra),order:raw.order || defaults.slice()}
+  }
   function state() {
     const {version,revision,publishedAt,live,draft} = get.get()
-    const config = settings(JSON.parse(draft||live))
-    const packagedCount = config.levels.length
-    for (const map of staged) config.levels.push(normalizeStaged(JSON.parse(getMap.get(map.page).data),map))
-    return {version,revision,publishedAt,dirty:!!draft,config,packagedCount,stats:stats()}
+    const active = JSON.parse(live)
+    const config = expand(draft ? JSON.parse(draft) : active)
+    const saved = draft && expand(active).levels
+    const modified = saved ? config.levels.filter((m,i)=>!isDeepStrictEqual(m,saved[i])).map(m=>m.page) : []
+    return {version,revision,publishedAt,dirty:!!draft,config,modified,packagedCount:levels.length,
+      active:active.order || defaults,stats:stats()}
+  }
+  function validateOrder(order,maps) {
+    const ids = new Set(maps.map(m=>m.page))
+    if (!Array.isArray(order) || !order.length || order.some(p=>!ids.has(p)) || new Set(order).size!==order.length)
+      reject(400,'至少保留一个上架关卡，且关卡编号不能重复')
+  }
+  function saveDraft(version,config) {
+    validateOrder(config.order,config.levels)
+    const {levels:maps,...rest} = config
+    const data = {...rest,levels:maps.slice(0,levels.length),extra:maps.slice(levels.length)}
+    const draft = isDeepStrictEqual(config,expand(JSON.parse(get.get().live))) ? null : JSON.stringify(data)
+    if (Buffer.byteLength(draft || '')>14*1024*1024) reject(413,'关卡清单超过容量，请精简轮廓数据')
+    if (!statement.draft.run(draft,version).changes) reject(409,'版本已更新，请刷新后重试')
+    return state()
   }
   function write(action,body) {
     if (!Number.isSafeInteger(body.version)) reject(400,'缺少版本号')
-    const args = []
-    if (action === 'draft') {
+    const row = get.get()
+    if (body.version!==row.version) reject(409,'版本已更新，请刷新后重试')
+    if (action==='draft') {
       const maps = body.config?.levels
-      if (!Array.isArray(maps) || maps.length!==levels.length+staged.length) reject(400,'关卡数量已变更，请刷新后重试')
-      if (!body.config.timing || maps.some(map=>timingKeys.some(key=>map?.[key] !== undefined))) {
-        reject(400,'时间设置已改为全局，请刷新后台后重试')
-      }
-      let config, pending
+      const base = expand(JSON.parse(row.draft||row.live))
+      if (!Array.isArray(maps) || maps.length!==base.levels.length || !body.config.timing ||
+        maps.some(map=>timingKeys.some(key=>map?.[key]!==undefined))) reject(400,'关卡或时间设置已变更，请刷新后重试')
+      let config
       try {
-        config = settings({levels:maps.slice(0,levels.length),ads:body.config.ads,timing:body.config.timing})
-        pending = staged.map((base,i)=>normalizeStaged(maps[levels.length+i],base))
+        config = settings({...body.config,levels:maps.slice(0,levels.length)})
+        for (let i=levels.length;i<maps.length;i++) config.levels.push(normalizeStaged(maps[i],base.levels[i]))
+        config.order = body.config.order
       } catch (err) { reject(400,err.message) }
-      db.exec('BEGIN IMMEDIATE')
-      try {
-        const current = get.get()
-        const same = isDeepStrictEqual(config,settings(JSON.parse(current.draft||current.live)))
-        const draft = same ? current.draft : JSON.stringify(config)
-        if (!statement.draft.run(draft,body.version).changes) reject(409,'版本已更新，请刷新后重试')
-        for (const map of pending) saveMap.run(JSON.stringify(map),map.page)
-        db.exec('COMMIT')
-      } catch (error) {
-        db.exec('ROLLBACK')
-        throw error
-      }
-      return state()
+      return saveDraft(body.version,config)
     }
-    if (action === 'publish') args.push(new Date().toISOString())
-    if (!statement[action].run(...args,body.version).changes) reject(409,'版本已更新或草稿不存在，请刷新后重试')
+    if (action==='publish') {
+      if (!row.draft) reject(409,'没有待发布的修改')
+      const next = JSON.parse(row.draft)
+      const live = JSON.parse(row.live)
+      next.stages = [...new Set([...(live.stages||defaults),...(next.order||defaults)])]
+      catalog(next)
+      if (!statement.publish.run(new Date().toISOString(),JSON.stringify(next),body.version).changes)
+        reject(409,'草稿已更新，请刷新后重试')
+    } else if (action!=='discard' || !statement.discard.run(body.version).changes) reject(409,'草稿已更新或不存在')
+    snapshot = null
     return state()
   }
-  function published() {
+  let snapshot
+  function catalog(raw) {
+    const {levels:all,order,timing,ads} = expand(raw)
+    const byId = new Map(all.map(m=>[m.page,m]))
+    const active = order.map(id=>({...byId.get(id),...timing}))
+    const config = {schema:2,stages:raw.stages || defaults,levels:active,ads,timing}
+    normalize(config)
+    return config
+  }
+  function published(modern=false) {
     const {live,revision} = get.get()
-    const config = settings(JSON.parse(live))
-    // 已上传的微信 1.1.0 从关卡读取时间，仅在下发时展开。
-    config.levels = config.levels.map(map=>({...map,...config.timing}))
-    return {revision,config}
+    if (!snapshot || snapshot.live!==live) {
+      const raw = JSON.parse(live)
+      const old = settings(raw)
+      old.levels = old.levels.map(m=>({...m,...old.timing}))
+      const current = catalog(raw)
+      snapshot = {live,old,current,ids:new Set(current.levels.map(m=>m.page)),
+        hashes:new Set(current.levels.filter(m=>m.art).flatMap(m=>[m.art.board,m.art.icons]))}
+    }
+    return {revision,config:modern?snapshot.current:snapshot.old}
+  }
+  function accessible(hash,admin) {
+    published(true)
+    if (snapshot.hashes.has(hash)) return true
+    return admin && state().config.levels.some(m=>m.art && [m.art.board,m.art.icons].includes(hash))
+  }
+  async function upload({version,replace,level,board,icons}) {
+    const current = state()
+    if (version!==current.version) reject(409,'版本已更新，请刷新后重试')
+    const config = current.config
+    const index = config.levels.findIndex(m=>m.page===replace)
+    if (replace!=null && index<levels.length) reject(400,'只能替换已存在的网络地图')
+    const page = index<0 ? Math.max(905,...config.levels.map(m=>m.page))+2 : replace
+    if (!level || typeof board!=='string' || typeof icons!=='string') reject(400,'缺少关卡或图片')
+    const files = [board,icons].map(data=>Buffer.from(data,'base64'))
+    const map = mapOnly(art.prepare(level,page,...files))
+    if (config.levels.some(m=>m.page!==page && (m.title===map.title || m.art?.board===map.art.board)))
+      reject(400,'地图标题或原画重复，请检查是否需要替换原图')
+    if (index<0) {
+      config.levels.push(map)
+      config.order.push(page)
+    } else {
+      const names = new Set(config.levels[index].items.map(it=>it.name))
+      if (!map.items.every(it=>names.has(it.name))) reject(400,'更换藏物请作为新关卡上传，避免覆盖玩家进度')
+      config.levels[index] = map
+    }
+    try {
+      for (const file of files) await storage.put(file)
+    } catch (_) { reject(502,'存储桶写入或回读校验失败，未修改草稿') }
+    return saveDraft(version,config)
   }
   const current = db.prepare('SELECT salt,derived FROM administrator WHERE id=1')
   const register = db.prepare('INSERT OR IGNORE INTO administrator VALUES (1,?,?)')
-  return {state,write,published,record:(page,event)=>hit.run(dateKey(),page,event),close:()=>db.close(),
+  return {state,write,published,upload,accessible,known(page) { published(true); return pages.has(page)||snapshot.ids.has(page) },record:(page,event)=>hit.run(dateKey(),page,event),close:()=>db.close(),
     credentials:()=>current.get(),register:(salt,key)=>register.run(salt,key).changes}
 }
 
@@ -165,11 +235,12 @@ async function readJson(req,max) {
   if (!value || Array.isArray(value) || typeof value !== 'object') reject(400,'请求格式不正确')
   return value
 }
-function createServer({file,hash,origin,setupHash,setupExpires}) {
+function createServer({file,hash,origin,setupHash,setupExpires,cos}) {
   if (!/^[0-9a-f]{64}$/.test(hash||'') || !origin) throw Error('缺少后台登录凭据或站点配置')
   const secure = origin.startsWith('https://')
   if (!secure && !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) throw Error('仅本机开发可使用 HTTP')
-  const db = database(file)
+  const storage = art.store(file,cos)
+  const db = database(file,storage)
   const sessions = new Map(), limits = new Map()
   const secret = Buffer.from(hash,'hex')
   const invitation = /^[0-9a-f]{64}$/.test(setupHash||'') ? Buffer.from(setupHash,'hex') : null
@@ -194,7 +265,7 @@ function createServer({file,hash,origin,setupHash,setupExpires}) {
     if (++bucket.n>allowed) reject(429,'请求过多，请稍后重试')
   }
   const app = http.createServer(async (req,res)=>{
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
@@ -218,10 +289,18 @@ function createServer({file,hash,origin,setupHash,setupExpires}) {
       }
       if (method==='GET' && route==='api/health') return send({ok:true})
       if (method==='GET' && route==='api/config') return send(db.published())
+      if (method==='GET' && route==='api/catalog') return send(db.published(true))
+      const image = /^api\/art\/([a-f0-9]{64})\.png$/.exec(route)
+      if (method==='GET' && image) {
+        if (!db.accessible(image[1],sessions.get(token)>Date.now())) reject(404,'图片不存在')
+        const seed = originalFiles.get(image[1])
+        const bytes = seed && !cos ? readSeed(seed) : await storage.get(image[1])
+        return send(bytes,200,'image/png')
+      }
       if (method==='POST' && route==='api/event') {
         limit('event:'+ip,180,60000)
         const {page,event} = await readJson(req,256)
-        if (!pages.has(page) || !events.includes(event)) reject(400,'无效的关卡或事件')
+        if (!db.known(page) || !events.includes(event)) reject(400,'无效的关卡或事件')
         db.record(page,event)
         return send({ok:true})
       }
@@ -258,6 +337,12 @@ function createServer({file,hash,origin,setupHash,setupExpires}) {
         cookie('',0)
         return send({ok:true})
       }
+      if (method==='POST' && route==='api/import') {
+        limit('upload:'+ip,30,60000)
+        const body = await readJson(req,15*1024*1024)
+        if (!(sessions.get(token)>Date.now())) reject(401,'请先登录')
+        return send(await db.upload(body))
+      }
       if (method==='GET' && route==='api/state') return send(db.state())
       const stagedAsset = /^api\/assets\/p([1-9][0-9]{0,2})\.png$/.exec(route)
       if (method==='GET' && stagedAsset && stagedImages.has(Number(stagedAsset[1]))) {
@@ -268,7 +353,7 @@ function createServer({file,hash,origin,setupHash,setupExpires}) {
         return send(fs.readFileSync(path.join(__dirname,'../minigame/assets','p'+Number(asset[1])+'.jpg')),200,'image/jpeg')
       }
       if (['PUT api/draft','POST api/publish','POST api/discard'].includes(method+' '+route)) {
-        const body = await readJson(req,65536)
+        const body = await readJson(req,16*1024*1024)
         if (!(sessions.get(token)>Date.now())) reject(401,'请先登录')
         return send(db.write(route.slice(4),body))
       }
@@ -281,10 +366,24 @@ function createServer({file,hash,origin,setupHash,setupExpires}) {
   app.on('close',()=>{clearInterval(cleanup); db.close()})
   return app
 }
-module.exports = {createServer}
+async function publishSeeds(file,cos) {
+  const storage = art.store(file,cos)
+  const db = database(file,storage)
+  try {
+    const {version,dirty,config} = db.state()
+    if (dirty || config.order.length!==5 || config.levels.length!==8) throw Error('当前库有草稿或已扩容，停止初始化')
+    for (const map of seedMaps) {
+      for (const page of [map.page,map.page+1]) await storage.put(readSeed(page))
+      config.order.push(map.page)
+    }
+    const draft = db.write('draft',{version,config})
+    return db.write('publish',{version:draft.version}).active
+  } finally { db.close() }
+}
+module.exports = {createServer,publishSeeds}
 if (require.main === module) {
   const {DATA_DIR,ADMIN_TOKEN_SHA256,ORIGIN,PORT,SETUP_SHA256,SETUP_EXPIRES_MS} = process.env
-  const app = createServer({file:path.join(DATA_DIR,'huabao.db'),hash:ADMIN_TOKEN_SHA256,origin:ORIGIN,
+  const app = createServer({file:path.join(DATA_DIR,'huabao.db'),cos:art.bucket(),hash:ADMIN_TOKEN_SHA256,origin:ORIGIN,
     setupHash:SETUP_SHA256,setupExpires:SETUP_EXPIRES_MS})
   app.listen(Number(PORT || 4216),'127.0.0.1')
 }

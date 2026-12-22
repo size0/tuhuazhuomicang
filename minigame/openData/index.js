@@ -285,10 +285,10 @@ function load(id) {
 
 wx.onMessage(msg => {
   if (!msg) return
-  if ((msg.type === 'show' || msg.type === 'sync') && msg.key === key && !stages.length) {
+  if ((msg.type === 'show' || msg.type === 'sync') && msg.key === key && (!stages.length || msg.stages)) {
     if (!Array.isArray(msg.stages) || !msg.stages.length || !msg.stages.every(positive) ||
         new Set(msg.stages).size !== msg.stages.length) return
-    stages = msg.stages.slice()
+    if (msg.stages.length>=stages.length && stages.every(id=>msg.stages.includes(id))) stages = msg.stages.slice()
   }
   if (msg.type === 'sync' && msg.key === key && msg.score && msg.score.count > 0) {
     sync(msg.score)
